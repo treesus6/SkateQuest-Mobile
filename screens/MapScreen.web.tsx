@@ -76,6 +76,7 @@ export default function MapScreen() {
       const next: [number, number] = [location.longitude, location.latitude];
       setHasRealCenter(true);
       setCenter(next);
+      mapRef.current?.flyTo({ center: next, zoom: 14 });
       await loadSpots(next);
       return true;
     } catch (locationError) {
@@ -136,9 +137,8 @@ export default function MapScreen() {
     }
 
     // Tab/layout transitions can resize the container without a window resize.
-    const resizeObserver = typeof ResizeObserver === 'undefined'
-      ? null
-      : new ResizeObserver(() => map.resize());
+    const resizeObserver =
+      typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => map.resize());
     resizeObserver?.observe(containerRef.current);
     map.on('load', () => {
       map.resize();
@@ -173,12 +173,6 @@ export default function MapScreen() {
       mapRef.current = null;
     };
   }, [token, loadSpots]);
-
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map) return;
-    map.flyTo({ center, zoom: hasRealCenter ? 14 : 2 });
-  }, [center, hasRealCenter]);
 
   useEffect(() => {
     const mapbox = window.mapboxgl;
