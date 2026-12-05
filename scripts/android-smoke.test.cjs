@@ -29,6 +29,7 @@ else if (args === 'shell am force-stop com.treesus6.skatequest') state.alive = f
 else if (args.startsWith('shell cmd package resolve-activity ')) console.log('com.treesus6.skatequest/.MainActivity');
 else if (args === 'shell am start -W -n com.treesus6.skatequest/.MainActivity') {
   state.starts++;
+  state.focusReads = 0;
   state.alive = true;
   console.log(second() && process.env.FAKE_ANDROID_SCENARIO === 'start-error' ? 'Status: error' : 'Status: ok');
   console.log('LaunchState: COLD');
@@ -40,7 +41,9 @@ else if (args === 'shell am start -W -n com.treesus6.skatequest/.MainActivity') 
   if (second() && process.env.FAKE_ANDROID_SCENARIO === 'window-error' && args === 'shell dumpsys window windows') process.exit(1);
   const app = second() && process.env.FAKE_ANDROID_SCENARIO === 'background' ? 'com.android.launcher' : 'com.treesus6.skatequest';
   // The activity can be resumed while a system ANR dialog covers it.
-  const overlay = second() && (process.env.FAKE_ANDROID_SCENARIO === 'system-dialog' ||
+  if (args === 'shell dumpsys window windows') state.focusReads++;
+  const transientOverlay = process.env.FAKE_ANDROID_SCENARIO === 'transient-dialog' && state.focusReads === 1;
+  const overlay = transientOverlay || second() && (process.env.FAKE_ANDROID_SCENARIO === 'system-dialog' ||
     (process.env.FAKE_ANDROID_SCENARIO === 'activity-dialog' && args === 'shell dumpsys activity activities') ||
     (process.env.FAKE_ANDROID_SCENARIO === 'window-dialog' && args === 'shell dumpsys window windows'));
   if (!(second() && (['missing-focus', 'input-focus', 'input-dialog'].includes(process.env.FAKE_ANDROID_SCENARIO) ||
@@ -56,7 +59,7 @@ else if (args === 'shell am start -W -n com.treesus6.skatequest/.MainActivity') 
   if (second() && process.env.FAKE_ANDROID_SCENARIO === 'logcat-error') { console.log('partial log before device disconnected'); process.exit(1); }
   if (!(second() && process.env.FAKE_ANDROID_SCENARIO === 'empty-logcat')) console.log('ActivityTaskManager: Displayed com.treesus6.skatequest/.MainActivity');
   if (second() && process.env.FAKE_ANDROID_SCENARIO === 'fatal') console.log('ReactNativeJS: TypeError: relaunch crashed');
-} else if (args === 'exec-out screencap -p') process.stdout.write(Buffer.alloc(1200, 1));
+} else if (args === 'exec-out screencap -p') process.stdout.write(Buffer.alloc(1200, process.env.FAKE_ANDROID_SCENARIO === 'transient-dialog' && (state.focusReads || 0) < 2 ? 2 : 1));
 else throw new Error('Unexpected adb command: ' + args);
 fs.writeFileSync(stateFile, JSON.stringify(state));
 `, { mode: 0o755 });
@@ -121,5 +124,16 @@ test('accepts activity diagnostics if WindowManager dumpsys exits unsuccessfully
   try {
     assert.equal(run.result.status, 0, run.result.stderr);
     assert.ok(fs.statSync(path.join(run.evidence, 'skatequest-relaunch-evidence/skatequest-startup.png')).size > 1000);
+  } finally { run.cleanup(); }
+});
+
+
+test('records the app after a transient launcher dialog clears, not the earlier covered screen', () => {
+  const run = runSmoke('transient-dialog');
+  try {
+    assert.equal(run.result.status, 0, run.result.stderr);
+    for (const directory of [run.evidence, path.join(run.evidence, 'skatequest-relaunch-evidence')]) {
+      assert.equal(fs.readFileSync(path.join(directory, 'skatequest-startup.png'))[0], 1);
+    }
   } finally { run.cleanup(); }
 });
