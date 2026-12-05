@@ -7,6 +7,8 @@ on:
   push:
     branches:
       - main
+      # Isolated signed preview; do not merge this build trigger into main.
+      - qa/alpha-native-fixes-signed-preview
     paths:
       # Rebuild the actual Android source, not only edits to this workflow.
       - '.github/workflows/eas-local-preview-apk.yml'
