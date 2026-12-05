@@ -1,5 +1,4 @@
 import React from 'react';
-import { FlatList } from 'react-native';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import SessionsScreen from '../../screens/SessionsScreen';
 
@@ -24,6 +23,16 @@ jest.mock('../../lib/supabase', () => ({
     }),
   },
 }));
+// RNTL v14 queries host nodes. Surface the refresh handler without reaching
+// into FlatList internals or changing the production list.
+jest.mock('react-native/Libraries/Components/RefreshControl/RefreshControl', () => {
+  const React = require('react');
+  return {
+    __esModule: true,
+    default: ({ onRefresh }: { onRefresh: () => Promise<void> }) =>
+      React.createElement('RCTRefreshControl', { testID: 'sessions-refresh', onRefresh }),
+  };
+});
 jest.mock('../../components/ui', () => {
   const React = require('react');
   const { View } = require('react-native');
@@ -100,7 +109,6 @@ it('ignores an old account response after switching to a different account', asy
   expect(view.queryByText('Session from account A')).toBeNull();
 });
 
-
 it('keeps a confirmed RSVP when an older refresh returns but accepts later list reads', async () => {
   const upcoming = {
     ...session('session-rsvp', 'RSVP session', 'skater-b'),
@@ -122,7 +130,7 @@ it('keeps a confirmed RSVP when an older refresh returns but accepts later list 
 
   const view = await render(<SessionsScreen />);
   await waitFor(() => expect(view.getByText("I'm In")).toBeTruthy());
-  const refresh = () => view.UNSAFE_getByType(FlatList).props.refreshControl.props.onRefresh();
+  const refresh = () => view.getByTestId('sessions-refresh').props.onRefresh();
   await act(async () => { void refresh(); });
   expect(mockFetchSessions).toHaveBeenCalledTimes(2);
 
