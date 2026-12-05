@@ -26,7 +26,11 @@ import sys
 
 args = ' '.join(sys.argv[1:])
 state = Path(os.environ['FAKE_ANDROID_STATE'])
-if args == 'install -r /tmp/skatequest.apk':
+if args in ('wait-for-device', 'shell pm list packages com.android.settings'):
+    pass
+elif args == 'shell getprop sys.boot_completed':
+    print('1')
+elif args == 'install -r /tmp/skatequest.apk':
     print('Success')
 elif args == 'shell pm path com.treesus6.skatequest':
     print('package:/data/app/base.apk')
@@ -68,19 +72,24 @@ else:
                                         env=env, text=True, capture_output=True)
                 if result.returncode:
                     break
-            files = {p.name: p.read_text() for p in folder.glob('*.txt')}
+            files = {str(p.relative_to(folder)): p.read_text()
+                     for p in folder.rglob('*.txt')}
             return result, files
 
     def test_successful_launch_crosses_sh_boundary(self):
         result, files = self.run_smoke()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('PASS:', result.stdout)
+        self.assertIn('PASS: cold activity foregrounded', result.stdout)
+        self.assertIn('PASS: relaunch activity foregrounded', result.stdout)
+        self.assertIn('diagnostic log', files['skatequest-relaunch-evidence/skatequest-logcat.txt'])
         self.assertIn('diagnostic log', files['skatequest-logcat.txt'])
 
     def test_dead_process_fails_but_retains_diagnostics(self):
         result, files = self.run_smoke(fail_pid=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertNotIn('PASS:', result.stdout)
+        self.assertIn('Status: ok', files['skatequest-cold-start.txt'])
+        self.assertNotIn('skatequest-relaunch-evidence/skatequest-relaunch-start.txt', files)
         self.assertIn('diagnostic log', files['skatequest-logcat.txt'])
 
 
