@@ -94,6 +94,13 @@ export default function SessionsScreen() {
   const [rsvpingId, setRsvpingId] = useState<string | null>(null);
   // Prevent an old account's in-flight request from repopulating Sessions after logout/switch.
   const loadVersionRef = useRef(0);
+  // Keep a confirmed RSVP if a list read that began before the save finishes later.
+  const confirmedRsvpsRef = useRef(new Map<string, {
+    userId: string;
+    loadVersion: number;
+    is_attending: boolean;
+    attendee_count: number;
+  }>());
   const activeUserIdRef = useRef(user?.id);
   activeUserIdRef.current = user?.id;
 
@@ -175,7 +182,24 @@ export default function SessionsScreen() {
         is_attending: (s.participants ?? []).includes(requestedUserId),
       }));
 
-      if (isCurrentLoad()) setSessions(mapped);
+      if (isCurrentLoad()) {
+        const confirmedRsvps = confirmedRsvpsRef.current;
+        for (const [id, confirmed] of confirmedRsvps) {
+          if (confirmed.userId !== requestedUserId || confirmed.loadVersion < loadVersion) {
+            confirmedRsvps.delete(id);
+          }
+        }
+        setSessions(mapped.map(session => {
+          const confirmed = confirmedRsvps.get(session.id);
+          return confirmed
+            ? {
+                ...session,
+                is_attending: confirmed.is_attending,
+                attendee_count: confirmed.attendee_count,
+              }
+            : session;
+        }));
+      }
     } catch (err) {
       if (isCurrentLoad()) {
         console.error('loadSessions error', err);
@@ -218,7 +242,8 @@ export default function SessionsScreen() {
   }, [loadSessions]);
 
   const toggleRSVP = async (session: Session) => {
-    if (!user?.id || rsvpingId) return;
+    const requestedUserId = user?.id;
+    if (!requestedUserId || rsvpingId) return;
     if (session.status === 'ended') {
       Alert.alert('Session ended', 'This session has already happened.');
       return;
@@ -242,6 +267,12 @@ export default function SessionsScreen() {
       );
       if (rpcError) throw rpcError;
       const result = requireConfirmedSessionRsvp(rpcData, attending);
+      if (activeUserIdRef.current !== requestedUserId) return;
+      confirmedRsvpsRef.current.set(session.id, {
+        ...result,
+        userId: requestedUserId,
+        loadVersion: loadVersionRef.current,
+      });
       setSessions(prev =>
         prev.map(s =>
           s.id === session.id
@@ -254,6 +285,7 @@ export default function SessionsScreen() {
         )
       );
     } catch (err) {
+      if (activeUserIdRef.current !== requestedUserId) return;
       console.error('toggleRSVP error', err);
       const msg = err instanceof Error ? err.message : '';
       if (msg === 'full') {
