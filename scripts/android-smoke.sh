@@ -32,6 +32,33 @@ adb shell pm path com.treesus6.skatequest
 # Resolve the real launcher activity rather than relying on Monkey's event injection.
 component="$(timeout 30s adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER com.treesus6.skatequest | tr -d '\r' | tail -n 1)"
 if [[ "$component" != com.treesus6.skatequest/* ]]; then echo "FAIL: unable to resolve launcher: $component" >&2; exit 1; fi
+read_focused_window() {
+  local focus_dump candidate input_dump
+  focus_dump="$(timeout 20s adb shell dumpsys window windows 2>/dev/null || true)"
+  if [[ -z "$focus_dump" ]]; then
+    focus_dump="$(timeout 20s adb shell dumpsys window 2>/dev/null || true)"
+  fi
+  printf '%s\n' "$focus_dump" > "$evidence_dir/window-focus.txt"
+  candidate="$(printf '%s\n' "$focus_dump" | grep -m1 -E 'mCurrentFocus[[:space:]]*=|mFocusedWindow[[:space:]]*=' || true)"
+  # Modern Android builds also report the focused window via InputDispatcher.
+  # Do not mistake mFocusedApp or a resumed activity for actual input focus.
+  if [[ -z "$candidate" || "$candidate" == *'null'* ]]; then
+    input_dump="$(timeout 20s adb shell dumpsys input 2>/dev/null || true)"
+    printf '%s\n' "$input_dump" > "$evidence_dir/input-focus.txt"
+    candidate="$(printf '%s\n' "$input_dump" | grep -m1 -E 'FocusedWindow:|FocusedWindow[[:space:]]*=|mFocusedWindow[[:space:]]*=' || true)"
+  fi
+  # API 35 sometimes places mCurrentFocus/mFocusedWindow only in
+  # dumpsys activity activities (confirmed from the Nov 5 emulator ZIP).
+  # These are actual focused-window fields, unlike mFocusedApp.
+  if [[ -z "$candidate" || "$candidate" == *'null'* ]]; then
+    timeout 20s adb shell dumpsys activity activities > "$evidence_dir/activities.txt" 2>/dev/null || true
+    candidate="$(grep -m1 -E '^[[:space:]]*mCurrentFocus=' "$evidence_dir/activities.txt" || true)"
+    if [[ -z "$candidate" || "$candidate" == *'null'* ]]; then
+      candidate="$(grep -m1 -E '^[[:space:]]*mFocusedWindow=' "$evidence_dir/activities.txt" || true)"
+    fi
+  fi
+  printf '%s\n' "$candidate"
+}
 launch_and_verify() {
   local phase="$1"
   mkdir -p "$evidence_dir"
@@ -48,12 +75,6 @@ launch_and_verify() {
   fi
   sleep 20
   timeout 20s adb shell pidof com.treesus6.skatequest | tee "$evidence_dir/skatequest.pid"
-  collect_evidence
-  # Missing or partial logs cannot establish that startup was crash-free.
-  if [[ "$logcat_collected" != true ]] || [[ ! -s "$evidence_dir/skatequest-logcat.txt" ]]; then
-    echo "FAIL: $phase startup log collection failed or returned no evidence" >&2
-    return 1
-  fi
   # A live process and screenshot can be false positives if Android returned to
   # the launcher or displayed a system crash dialog. Require the SkateQuest
   # activity to remain foregrounded after the startup settling period.
@@ -61,33 +82,9 @@ launch_and_verify() {
   # have no focused window during launcher transitions. Inspect the actual
   # focused window (not merely topResumedActivity) with bounded retries.
   local current_focus=""
-  local focus_dump=""
   local candidate=""
   for attempt in 1 2 3 4 5 6; do
-    focus_dump="$(timeout 20s adb shell dumpsys window windows 2>/dev/null || true)"
-    if [[ -z "$focus_dump" ]]; then
-      focus_dump="$(timeout 20s adb shell dumpsys window 2>/dev/null || true)"
-    fi
-    printf '%s\n' "$focus_dump" > "$evidence_dir/window-focus.txt"
-    candidate="$(printf '%s\n' "$focus_dump" | grep -m1 -E 'mCurrentFocus[[:space:]]*=|mFocusedWindow[[:space:]]*=' || true)"
-    # Modern Android builds also report the focused window via InputDispatcher.
-    # Do not mistake mFocusedApp or a resumed activity for actual input focus.
-    if [[ -z "$candidate" || "$candidate" == *'null'* ]]; then
-      local input_dump
-      input_dump="$(timeout 20s adb shell dumpsys input 2>/dev/null || true)"
-      printf '%s\n' "$input_dump" > "$evidence_dir/input-focus.txt"
-      candidate="$(printf '%s\n' "$input_dump" | grep -m1 -E 'FocusedWindow:|FocusedWindow[[:space:]]*=|mFocusedWindow[[:space:]]*=' || true)"
-    fi
-    # API 35 sometimes places mCurrentFocus/mFocusedWindow only in
-    # dumpsys activity activities (confirmed from the Nov 5 emulator ZIP).
-    # These are actual focused-window fields, unlike mFocusedApp.
-    if [[ -z "$candidate" || "$candidate" == *'null'* ]]; then
-      timeout 20s adb shell dumpsys activity activities > "$evidence_dir/activities.txt" 2>/dev/null || true
-      candidate="$(grep -m1 -E '^[[:space:]]*mCurrentFocus=' "$evidence_dir/activities.txt" || true)"
-      if [[ -z "$candidate" || "$candidate" == *'null'* ]]; then
-        candidate="$(grep -m1 -E '^[[:space:]]*mFocusedWindow=' "$evidence_dir/activities.txt" || true)"
-      fi
-    fi
+    candidate="$(read_focused_window)"
     if [[ "$candidate" == *'com.treesus6.skatequest/'* ]]; then
       current_focus="$candidate"
       break
@@ -97,6 +94,19 @@ launch_and_verify() {
   done
   if [[ -z "$current_focus" ]]; then
     echo "FAIL: $phase SkateQuest was never confirmed as the focused window (see window-focus.txt and input-focus.txt)" >&2
+    return 1
+  fi
+  # Capture only after the app owns focus, and confirm focus did not shift
+  # while the screenshot was being collected (for example to an ANR dialog).
+  collect_evidence
+  candidate="$(read_focused_window)"
+  if [[ "$candidate" != *'com.treesus6.skatequest/'* ]]; then
+    echo "FAIL: $phase focus changed while capturing startup evidence: ${candidate:-unavailable}" >&2
+    return 1
+  fi
+  # Missing or partial logs cannot establish that startup was crash-free.
+  if [[ "$logcat_collected" != true ]] || [[ ! -s "$evidence_dir/skatequest-logcat.txt" ]]; then
+    echo "FAIL: $phase startup log collection failed or returned no evidence" >&2
     return 1
   fi
   # Keep activity evidence as a second independent check; never pass solely
@@ -121,4 +131,5 @@ evidence_dir="$base_evidence_dir/skatequest-relaunch-evidence"
 launch_and_verify relaunch
 trap - EXIT
 echo "PASS: APK installed; cold launch and force-stop/relaunch both verified"
+
 
