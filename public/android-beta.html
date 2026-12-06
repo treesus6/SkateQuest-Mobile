@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Join the SkateQuest Android beta</title>
+  <meta name="description" content="Adult Android skaters wanted. Join the closed Google Play test for SkateQuest and help check the spot map and session tools.">
+  <meta name="theme-color" content="#151613">
+  <meta property="og:title" content="Join the SkateQuest Android beta">
+  <meta property="og:description" content="Adult Android skaters wanted. Help test the spot map and session tools.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://skatequest.me/android-beta.html">
+  <link rel="canonical" href="https://skatequest.me/android-beta.html">
+  <link rel="icon" type="image/svg+xml" href="./icon-192.svg">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    :root {
+      color-scheme: dark;
+      --paper: #f4ecda;
+      --ink: #151613;
+      --muted: #c9c2b1;
+      --orange: #f69d71;
+      --rule: #58584e;
+    }
+    body {
+      margin: 0;
+      color: var(--paper);
+      background: var(--ink);
+      font: 1rem/1.55 system-ui, sans-serif;
+    }
+    header, main, footer { max-width: 46rem; margin-inline: auto; padding-inline: 1.125rem; }
+    header { padding-block: 1rem; }
+    header a { display: inline-flex; min-height: 44px; align-items: center; gap: .65rem; }
+    header img { border-radius: .5rem; }
+    .brand { color: var(--paper); font-weight: 800; text-decoration: none; }
+    .hero { padding-block: clamp(1.35rem, 5vw, 2.75rem); border-block: 1px solid var(--rule); }
+    .kicker { color: var(--orange); font: 700 .83rem/1.4 ui-monospace, monospace; letter-spacing: .11em; text-transform: uppercase; }
+    h1, h2, p { margin: 0; }
+    h1 { max-width: 11em; margin: .45rem 0 .75rem; font-size: clamp(2.15rem, 7vw, 4rem); line-height: 1.02; letter-spacing: -.055em; }
+    h2 { margin-bottom: .45rem; font-size: 1.3rem; }
+    .hero p:last-child, .steps p, .details p, footer { color: var(--muted); }
+    section + section { margin-top: 1.55rem; }
+    .steps { list-style: none; margin: .35rem 0 0; padding: 0; counter-reset: steps; }
+    .steps li {
+      position: relative;
+      padding: .8rem 0 .8rem 2.85rem;
+      border-bottom: 1px solid var(--rule);
+      counter-increment: steps;
+    }
+    .steps li::before {
+      content: counter(steps, decimal-leading-zero);
+      display: grid; place-items: center;
+      position: absolute; left: 0; top: 1rem;
+      width: 2rem; height: 2rem; border: 1px solid var(--rule);
+      color: var(--orange); font: 700 .82rem ui-monospace, monospace;
+    }
+    .action {
+      display: inline-flex;
+      min-height: 44px;
+      align-items: center;
+      padding: .55rem .85rem;
+      margin-top: .55rem;
+      border: 2px solid var(--orange);
+      border-radius: .35rem;
+      color: var(--ink);
+      background: var(--orange);
+      font-weight: 800;
+      text-decoration: none;
+    }
+    .action.secondary { color: var(--orange); background: transparent; }
+    a { color: var(--orange); text-underline-offset: .2em; }
+    a:hover { text-decoration: underline; }
+    a:focus-visible { outline: 3px solid var(--paper); outline-offset: 3px; }
+    .details p + p { margin-top: .45rem; }
+    footer { padding-block: 1.75rem 2.35rem; font-size: .9rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <a class="brand" href="./">
+      <img src="./icon-192.svg" alt="" width="34" height="34">
+      SkateQuest
+    </a>
+  </header>
+  <main>
+    <section class="hero" aria-labelledby="beta-title">
+      <p class="kicker">Closed test · Google Play</p>
+      <h1 id="beta-title">SkateQuest Android beta</h1>
+      <p>Skate and use Android? We’re looking for skaters 18 and up to help test the spot map and session tools before the public release.</p>
+    </section>
+    <section aria-labelledby="join-heading">
+      <h2 id="join-heading">How to join</h2>
+      <ol class="steps" role="list">
+        <li>
+          <strong>Join the tester group.</strong>
+          <p>Use the Google account you use in the Play Store on your Android phone.</p>
+          <a class="action" href="https://groups.google.com/g/testers-community">Join the Google Group</a>
+        </li>
+        <li>
+          <strong>Opt in on Google Play.</strong>
+          <p>Open the opt-in link while signed in to that same account and choose to become a tester.</p>
+          <a class="action secondary" href="https://play.google.com/apps/testing/com.treesus6.skatequest">Opt in on Google Play</a>
+        </li>
+        <li>
+          <strong>Install SkateQuest and stay opted in for 14 days in a row.</strong>
+          <p>Use the install link on the Google Play test page. If it says you don’t have access, check that the group, opt-in page, and Play Store are all using the same account.</p>
+        </li>
+      </ol>
+    </section>
+    <section class="details" aria-labelledby="test-heading">
+      <h2 id="test-heading">Take it for a quick skate</h2>
+      <p>Open the map and tap a public skate spot or park. Then check Sessions to see whether it loads. If there’s an open session you actually plan to attend, try joining it and check that your RSVP sticks after a refresh.</p>
+      <p><a href="https://github.com/treesus6/SkateQuest-Mobile/issues/457">Share feedback in the public GitHub thread</a>. A phone model, Android version, and the steps you took help. Don’t post email addresses, account details, or exact locations of private spots.</p>
+    </section>
+  </main>
+  <footer>Know another adult skater on Android? Share this page.</footer>
+</body>
+</html>

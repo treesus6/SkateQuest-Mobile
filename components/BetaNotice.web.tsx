@@ -10,6 +10,7 @@ const configuredSupportEmail =
 const supportEmail = configuredSupportEmail.trim();
 const issueSubject = encodeURIComponent('SkateQuest beta issue');
 const mailtoUrl = supportEmail ? `mailto:${supportEmail}?subject=${issueSubject}` : '';
+const androidBetaUrl = `${(process.env.EXPO_PUBLIC_BASE_URL ?? '').replace(/\/$/, '')}/android-beta.html`;
 const SESSION_KEY = 'skatequest-beta-notice-dismissed';
 
 export default function BetaNotice() {
@@ -58,27 +59,39 @@ export default function BetaNotice() {
         gap: 8,
       }}
     >
-      <Text selectable style={{ color: '#FEF3C7', fontWeight: '900', fontSize: 13, flexShrink: 0 }}>
-        SkateQuest Beta
-      </Text>
+      <View style={{ flex: 1, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 12 }}>
+        <Text selectable style={{ color: '#FEF3C7', fontWeight: '900', fontSize: 13 }}>
+          SkateQuest Beta
+        </Text>
 
-      {supportEmail ? (
-        <Pressable
-          accessibilityRole="link"
-          accessibilityLabel={`Email SkateQuest support at ${supportEmail}`}
-          onPress={() => Linking.openURL(mailtoUrl)}
-          style={{ flex: 1, minHeight: 32, justifyContent: 'center' }}
+        <a
+          href={androidBetaUrl}
+          style={{
+            color: '#FDBA74',
+            fontWeight: 900,
+            fontSize: 12,
+            minHeight: 44,
+            display: 'inline-flex',
+            alignItems: 'center',
+            textUnderlineOffset: 3,
+          }}
         >
-          <Text
-            numberOfLines={1}
-            style={{ color: '#FDBA74', fontWeight: '900', fontSize: 12 }}
+          Join Android beta
+        </a>
+
+        {supportEmail ? (
+          <Pressable
+            accessibilityRole="link"
+            accessibilityLabel={`Email SkateQuest support at ${supportEmail}`}
+            onPress={() => Linking.openURL(mailtoUrl)}
+            style={{ minHeight: 44, justifyContent: 'center' }}
           >
-            Report a bug
-          </Text>
-        </Pressable>
-      ) : (
-        <View style={{ flex: 1 }} />
-      )}
+            <Text style={{ color: '#FDBA74', fontWeight: '900', fontSize: 12 }}>
+              Report a bug
+            </Text>
+          </Pressable>
+        ) : null}
+      </View>
 
       <Pressable
         accessibilityRole="button"
