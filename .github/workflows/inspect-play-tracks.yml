@@ -3,7 +3,7 @@ name: Inspect Google Play Tracks
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [release/android-public-candidate-20261206]
     paths:
       - '.github/workflows/inspect-play-tracks.yml'
 
