@@ -3,7 +3,7 @@ name: Build Android Play AAB Locally
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [release/android-public-candidate-20261206]
     paths:
       - '.android-trigger/play-aab'
       - '.github/workflows/build-android-play-aab.yml'
