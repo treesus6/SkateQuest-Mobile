@@ -2,7 +2,7 @@ name: Android synthetic signed-in smoke (not a release)
 on:
   push:
     branches: [qa/android-synthetic-signin-20261206]
-    paths: ['.github/workflows/android-synthetic-signin.yml']
+    paths: ['.github/workflows/android-synthetic-signin.yml', 'scripts/qa-android-synthetic-*.mjs', 'scripts/qa-android-synthetic-ui.py']
 permissions:
   contents: read
 concurrency:
