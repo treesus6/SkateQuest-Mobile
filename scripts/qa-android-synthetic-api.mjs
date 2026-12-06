@@ -1,0 +1,23 @@
+import assert from 'node:assert/strict';
+const base='http://127.0.0.1:54321';
+const sessionId='20000000-0000-4000-8000-000000000001', spotId='30000000-0000-4000-8000-000000000001';
+const request=async(path,{body, token, object}={})=>{
+ const r=await fetch(base+path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{}),...(object?{Accept:'application/vnd.pgrst.object+json'}:{})},body:body&&JSON.stringify(body)});
+ return [r.status,await r.json()];
+};
+assert.equal((await request('/rest/v1/skate_sessions'))[0],401);
+const userAuth='/auth/v1/token?grant_type=password';
+assert.equal((await request(userAuth,{body:{email:'synthetic@example.test',password:'wrong'}}))[0],400);
+const [status,auth]=await request(userAuth,{body:{email:'synthetic@example.test',password:'Synthetic-qa-42'}});
+assert.equal(status,200);
+const token=auth.access_token;
+assert.equal((await request('/auth/v1/user',{token}))[1].id,auth.user.id);
+assert.equal((await request('/rest/v1/skate_sessions',{token}))[1][0].participants.length,1);
+const [,joined]=await request('/rest/v1/rpc/set_session_rsvp',{token,body:{p_session_id:sessionId,p_attending:true}});
+assert.deepEqual(joined,{is_attending:true,attendee_count:2});
+assert.equal((await request('/rest/v1/skate_sessions',{token}))[1][0].participants[1],auth.user.id);
+const [,created]=await request('/rest/v1/rpc/create_spot_with_full_details',{token,body:{p_name:'Synthetic QA Spot',p_latitude:45.6387,p_longitude:-122.6716,p_spot_type:'park',p_quality_rating:3}});
+assert.equal(created.id,spotId);
+assert.equal((await request('/rest/v1/skate_spots?id=eq.'+spotId,{token,object:true}))[1].added_by,auth.user.id);
+assert.equal((await request('/rest/v1/rpc/get_nearby_spots',{token,body:{lat:45.6387,lng:-122.6716,radius_meters:10000}}))[1][0].id,spotId);
+console.log('PASS: synthetic Auth rejection/sign-in, signed RSVP persistence, and spot detail/map readback');
