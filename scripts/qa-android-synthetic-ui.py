@@ -49,6 +49,58 @@ def maybe_allow():
 def deep(route):
     adb('shell','am','start','-W','-a','android.intent.action.VIEW','-d',f'{PACKAGE}:///{route}','-p',PACKAGE)
 
+def assert_boot_ready():
+    for attempt in range(15):
+        if adb('shell','getprop','sys.boot_completed').strip() == '1' and 'package:' in adb('shell','pm','path','android'):
+            return
+        time.sleep(2)
+    raise AssertionError('Android package manager never became boot-ready')
+
+def focus_snapshot():
+    windows=adb('shell','dumpsys','window','windows')
+    activities=adb('shell','dumpsys','activity','activities')
+    focus=[s.strip() for s in windows.splitlines() if 'mCurrentFocus=' in s or 'mFocusedWindow=' in s]
+    resumed=[s.strip() for s in activities.splitlines() if 'topResumedActivity=' in s or 'mResumedActivity:' in s]
+    (EVIDENCE/'foreground.txt').write_text('\n'.join(focus+resumed)+'\n')
+    return (focus,resumed)
+
+def recover_system_launcher(raw):
+    nodes=list(ET.fromstring(raw).iter('node'))
+    known_launcher_alert=any(n.get('package')=='android' and n.get('resource-id')=='android:id/alertTitle' and (n.get('text') or '').casefold() in ("quickstep isn't responding","quickstep isn’t responding") for n in nodes)
+    if not known_launcher_alert:
+        return False
+    for n in nodes:
+        if n.get('package')=='android' and n.get('resource-id')=='android:id/aerr_close':
+            bounds=list(map(int,re.findall(r'\d+',n.get('bounds',''))))
+            if len(bounds)==4 and bounds[0]<bounds[2] and bounds[1]<bounds[3]:
+                print('QA infrastructure recovery: closing exact Android Quickstep launcher ANR',flush=True)
+                adb('shell','input','tap',str((bounds[0]+bounds[2])//2),str((bounds[1]+bounds[3])//2))
+                return True
+    return False
+
+def launch_foreground(route):
+    deep(route)
+    recovered=False
+    for attempt in range(8):
+        raw=ui()
+        (EVIDENCE/'latest-ui.xml').write_text(raw)
+        nodes=list(ET.fromstring(raw).iter('node'))
+        if any(n.get('package')=='android' and n.get('resource-id')=='android:id/aerr_close' for n in nodes):
+            if recovered or not recover_system_launcher(raw):
+                raise AssertionError('Android system ANR dialog is blocking the app; see latest UI evidence')
+            recovered=True
+            time.sleep(2)
+            deep(route)
+            continue
+        focus,resumed=focus_snapshot()
+        app_pid=subprocess.run(['adb','shell','pidof',PACKAGE],check=False,timeout=15,capture_output=True,text=True).stdout.strip()
+        app_ui=any(n.get('package')==PACKAGE for n in nodes)
+        if app_pid and app_ui and any(PACKAGE+'/' in line for line in focus+resumed) and not any('Application Error' in line for line in focus):
+            print('QA app foreground established: '+route,flush=True)
+            return
+        time.sleep(2)
+    raise AssertionError('SkateQuest did not become foreground; see window and UI evidence')
+
 def upstream():
     with urllib.request.urlopen('http://127.0.0.1:54321/fixture/status', timeout=4) as r:
         return json.load(r)
@@ -62,6 +114,7 @@ def snap(name):
     (EVIDENCE/f'{name}.png').write_bytes(adb('exec-out','screencap','-p',binary=True))
 
 def main():
+    assert_boot_ready()
     adb('shell','wm','size','1080x2400')
     adb('shell','wm','density','300')
     adb('shell','input','keyevent','82')
@@ -69,7 +122,7 @@ def main():
     adb('install','-r','/tmp/skq-synthetic.apk')
     for permission in ['ACCESS_COARSE_LOCATION','ACCESS_FINE_LOCATION']:
         adb('shell','pm','grant',PACKAGE,'android.permission.'+permission)
-    deep('sessions')
+    launch_foreground('sessions')
     try: tap('Dismiss beta notice',attempts=2)
     except AssertionError: pass
     enter('Email','synthetic@example.test',scroll=True)
@@ -83,7 +136,7 @@ def main():
     wait("I'm Going")
     assert_event('rsvpWrites')
     adb('shell','am','force-stop',PACKAGE)
-    deep('sessions')
+    launch_foreground('sessions')
     try: tap('Dismiss beta notice',attempts=2)
     except AssertionError: pass
     wait('Synthetic ledge session')
@@ -113,6 +166,7 @@ finally:
     try:
         (EVIDENCE/'fixture-events.json').write_text(json.dumps(upstream(),indent=2)+'\n')
         snap('terminal')
+        focus_snapshot()
         (EVIDENCE/'logcat.txt').write_text(adb('logcat','-d','-s','ReactNativeJS','AndroidRuntime'))
     except Exception as error:
         print('Could not collect one or more QA artifacts:',error,file=sys.stderr)
