@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { Alert, Linking } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
@@ -10,6 +10,14 @@ import { savedSpotsService } from '../../lib/savedSpotsService';
 import { PersistentCache } from '../../lib/persistentCache';
 
 let mockIsConnected = true;
+let mockMapFocused = true;
+
+jest.mock('expo-router', () => ({
+  useFocusEffect: (callback: () => void | (() => void)) => {
+    const { useEffect } = require('react');
+    useEffect(() => (mockMapFocused ? callback() : undefined), [callback, mockMapFocused]);
+  },
+}));
 
 jest.mock('@rnmapbox/maps', () => {
   const React = require('react');
@@ -87,6 +95,7 @@ const spot = {
 beforeEach(async () => {
   jest.clearAllMocks();
   mockIsConnected = true;
+  mockMapFocused = true;
   await AsyncStorage.clear();
   (Location.requestForegroundPermissionsAsync as jest.Mock).mockResolvedValue({
     status: 'granted',
@@ -160,4 +169,41 @@ it('saves a bookmark to the server and rolls back when the server rejects it', a
     expect(alertSpy).toHaveBeenCalledWith('Bookmark not saved', expect.any(String))
   );
   expect(view.getByLabelText('Save spot')).toBeTruthy();
+});
+
+
+it('refreshes nearby pins when the mounted map regains focus without a pan', async () => {
+  const view = await render(<MapScreen />);
+  await waitFor(() => expect(getNearby).toHaveBeenCalledTimes(1));
+  expect(view.queryByLabelText('Open Library Ledges')).toBeNull();
+
+  mockMapFocused = false;
+  await view.rerender(<MapScreen />);
+  getNearby.mockResolvedValue({ data: [spot], error: null });
+  expect(getNearby).toHaveBeenCalledTimes(1);
+
+  mockMapFocused = true;
+  await view.rerender(<MapScreen />);
+  await waitFor(() => expect(view.getByLabelText('Open Library Ledges')).toBeTruthy());
+  expect(getNearby).toHaveBeenCalledTimes(2);
+  expect(getNearby).toHaveBeenLastCalledWith(34.0522, -118.2437, 50_000);
+  expect(Location.requestForegroundPermissionsAsync).toHaveBeenCalledTimes(1);
+});
+
+it('does not replace focused results if an earlier request completes last', async () => {
+  let finishInitialRequest!: (value: { data: (typeof spot)[]; error: null }) => void;
+  getNearby.mockReturnValueOnce(new Promise(resolve => { finishInitialRequest = resolve; }));
+
+  const view = await render(<MapScreen />);
+  await waitFor(() => expect(getNearby).toHaveBeenCalledTimes(1));
+
+  mockMapFocused = false;
+  await view.rerender(<MapScreen />);
+  getNearby.mockResolvedValue({ data: [spot], error: null });
+  mockMapFocused = true;
+  await view.rerender(<MapScreen />);
+  await waitFor(() => expect(view.getByLabelText('Open Library Ledges')).toBeTruthy());
+
+  await act(async () => finishInitialRequest({ data: [], error: null }));
+  expect(view.getByLabelText('Open Library Ledges')).toBeTruthy();
 });
