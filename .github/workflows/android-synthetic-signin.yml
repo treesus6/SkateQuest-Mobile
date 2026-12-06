@@ -1,0 +1,94 @@
+name: Android synthetic signed-in smoke (not a release)
+on:
+  push:
+    branches: [qa/android-synthetic-signin-20261206]
+    paths: ['.github/workflows/android-synthetic-signin.yml']
+permissions:
+  contents: read
+concurrency:
+  group: skatequest-synthetic-android
+  cancel-in-progress: true
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    env:
+      CI: '1'
+      EXPO_PUBLIC_ENV: staging
+      EXPO_PUBLIC_SUPABASE_URL: http://10.0.2.2:54321
+      EXPO_PUBLIC_SUPABASE_ANON_KEY: synthetic-fixture-public-key
+      EXPO_PUBLIC_SENTRY_DSN: ''
+      EXPO_PUBLIC_POSTHOG_API_KEY: ''
+      EXPO_PUBLIC_MAPBOX_ACCESS_TOKEN: ${{ secrets.EXPO_PUBLIC_MAPBOX_ACCESS_TOKEN }}
+      EXPO_PUBLIC_MAPBOX_ACCESS_TOKEN_PREVIEW: ${{ secrets.EXPO_PUBLIC_MAPBOX_ACCESS_TOKEN }}
+      MAPBOX_DOWNLOADS_TOKEN: ${{ secrets.MAPBOX_DOWNLOADS_TOKEN }}
+      RNMAPBOX_MAPS_DOWNLOAD_TOKEN: ${{ secrets.MAPBOX_DOWNLOADS_TOKEN }}
+      GRADLE_USER_HOME: /tmp/skq-synthetic-gradle
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22.22.1'
+          cache: npm
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v4
+      - name: Test synthetic Auth/API fixture from runner
+        run: |
+          node scripts/qa-android-synthetic-server.mjs > /tmp/skq-fixture.log 2>&1 &
+          trap 'kill $!' EXIT
+          curl -fsS --retry 10 --retry-delay 1 --retry-connrefused http://127.0.0.1:54321/fixture/status
+          node scripts/qa-android-synthetic-api.mjs
+      - name: Install Expo and configure QA-only local network
+        run: |
+          npm ci
+          npm install --global eas-cli
+          mkdir -p "$GRADLE_USER_HOME"
+          cat > "$GRADLE_USER_HOME/gradle.properties" <<'PROPS'
+          org.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1536m -Dfile.encoding=UTF-8
+          org.gradle.workers.max=2
+          kotlin.compiler.execution.strategy=in-process
+          PROPS
+          node <<'NODE'
+          const fs = require('node:fs');
+          const p = 'app.config.js', text = fs.readFileSync(p,'utf8');
+          for (const marker of ["      enabled: true,", "      'expo-build-properties',"])
+            if (!text.includes(marker)) throw new Error('config changed; refusing QA build');
+          fs.writeFileSync(p, text.replace('      enabled: true,','      enabled: false,').replace("      'expo-build-properties',","      ['expo-build-properties', { android: { usesCleartextTraffic: true } }],").replace("process.env.EXPO_PUBLIC_SENTRY_DSN ?? ''","''").replace("process.env.EXPO_PUBLIC_POSTHOG_API_KEY ?? ''","''"));
+          NODE
+      - name: Build and verify standalone QA APK (never submitted or uploaded)
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          eas build --platform android --profile preview --local --non-interactive --freeze-credentials --output=/tmp/skq-synthetic.apk
+          unzip -p /tmp/skq-synthetic.apk assets/app.config | node -e '
+          const cfg=JSON.parse(require("node:fs").readFileSync(0,"utf8"));
+          if(cfg.extra?.supabaseUrl!=="http://10.0.2.2:54321" || cfg.extra?.supabaseAnonKey!=="synthetic-fixture-public-key" || cfg.updates?.enabled!==false || cfg.extra?.sentryDsn || cfg.extra?.posthogKey) throw Error("packaged QA config does not prove production isolation");
+          console.log("Packaged backend is synthetic; OTA and telemetry disabled");
+          '
+      - name: Enable KVM
+        run: test -e /dev/kvm && sudo chmod 666 /dev/kvm
+      - name: Run signed-in synthetic Android UI flow
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: default
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 3072M
+          heap-size: 384M
+          script: |
+            node scripts/qa-android-synthetic-server.mjs > /tmp/skq-fixture.log 2>&1 &
+            curl -fsS --retry 10 --retry-delay 1 --retry-connrefused http://127.0.0.1:54321/fixture/status
+            python3 scripts/qa-android-synthetic-ui.py
+      - name: Upload synthetic-only evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: skatequest-synthetic-android-evidence
+          path: /tmp/skq-synthetic-evidence/
+          if-no-files-found: warn
+          retention-days: 7
