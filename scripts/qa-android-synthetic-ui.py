@@ -13,13 +13,17 @@ def ui():
     adb('shell','uiautomator','dump','/sdcard/skq-ui.xml')
     return adb('shell','cat','/sdcard/skq-ui.xml')
 
-def wait(label, attempts=12, scroll=False):
+def wait(label, attempts=12, scroll=False, dialog_action=False):
     for _ in range(attempts):
         try:
             raw=ui()
             (EVIDENCE/'latest-ui.xml').write_text(raw)
-            for el in ET.fromstring(raw).iter('node'):
-                if label in [el.get('text'),el.get('content-desc')]:
+            nodes=list(ET.fromstring(raw).iter('node'))
+            if dialog_action and not any((n.get('text') or '').casefold() == 'spot added' for n in nodes):
+                continue
+            for el in nodes:
+                labels=[(el.get(attr) or '').strip().casefold() for attr in ('text','content-desc')]
+                if label.strip().casefold() in labels or (dialog_action and el.get('resource-id') == 'android:id/button1'):
                     bounds=list(map(int,re.findall(r'\d+',el.get('bounds',''))))
                     if len(bounds)==4 and bounds[0]<bounds[2] and bounds[1]<bounds[3]:
                         return ((bounds[0]+bounds[2])//2,(bounds[1]+bounds[3])//2)
@@ -97,7 +101,8 @@ def main():
     wait('Spot added')
     assert_event('spotWrites','detailReads')
     snap('03-spot-read-back')
-    tap('Done')
+    print('PASS: authenticated spot write and detail readback', upstream(), flush=True)
+    tap('Done',dialog_action=True)
     wait('Open Synthetic QA Spot')
     assert_event('mapReadsAfterWrite')
     snap('04-spot-on-map')
