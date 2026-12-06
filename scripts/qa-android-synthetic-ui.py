@@ -41,6 +41,23 @@ def enter(label,value,**kwargs):
     tap(label,**kwargs)
     adb('shell','input','text',value)
 
+def dismiss_keyboard_if_visible(stage):
+    # A bare BACK exits a cold-start deep link when no IME is showing.
+    ime=adb('shell','dumpsys','input_method')
+    shown=bool(re.search(r'\bmInputShown\s*=\s*true\b',ime))
+    print(f'QA {stage}: IME shown={shown}',flush=True)
+    if shown:
+        raw=ui()
+        (EVIDENCE/f'{stage}-before-ime-back.xml').write_text(raw)
+        if not any(n.get('package')==PACKAGE for n in ET.fromstring(raw).iter('node')):
+            raise AssertionError(f'{stage}: SkateQuest lost foreground before keyboard dismissal')
+        adb('shell','input','keyevent','4')
+        time.sleep(0.5)
+    raw=ui()
+    (EVIDENCE/f'{stage}-before-submit.xml').write_text(raw)
+    if not any(n.get('package')==PACKAGE for n in ET.fromstring(raw).iter('node')):
+        raise AssertionError(f'{stage}: SkateQuest lost foreground before form submit')
+
 def maybe_allow():
     for label in ('While using the app','Allow only while using the app','OK','Got it'):
         try: tap(label,attempts=1); return
@@ -127,7 +144,7 @@ def main():
     except AssertionError: pass
     enter('Email','synthetic@example.test',scroll=True)
     enter('Password','Synthetic-qa-42',scroll=True)
-    adb('shell','input','keyevent','4')
+    dismiss_keyboard_if_visible('auth')
     tap('Sign In',scroll=True)
     wait('Synthetic ledge session')
     assert_event('logins','authenticatedReads')
@@ -149,7 +166,7 @@ def main():
     except AssertionError: pass
     maybe_allow()
     enter('Downtown ledges','Synthetic%sQA%sSpot',scroll=True)
-    adb('shell','input','keyevent','4')
+    dismiss_keyboard_if_visible('add-spot')
     tap('SAVE REAL SPOT',scroll=True)
     wait('Spot added')
     assert_event('spotWrites','detailReads')
