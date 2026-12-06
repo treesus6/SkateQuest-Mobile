@@ -13,17 +13,40 @@ def ui():
     adb('shell','uiautomator','dump','/sdcard/skq-ui.xml')
     return adb('shell','cat','/sdcard/skq-ui.xml')
 
-def wait(label, attempts=12, scroll=False, dialog_action=False):
+def select_node(nodes,label,kind):
+    expected=label.strip().casefold()
+    for n in nodes:
+        labels=[(n.get(a) or '').strip().casefold() for a in ('text','content-desc','hint')]
+        if kind in ('email','password','spot-name') and n.get('package')==PACKAGE and n.get('class')=='android.widget.EditText' and n.get('enabled')=='true':
+            if kind=='password' and n.get('password')=='true':
+                return n
+            if kind!='password' and n.get('password')!='true' and expected in labels:
+                return n
+        if kind=='action' and n.get('package')==PACKAGE and n.get('clickable')=='true' and n.get('enabled')=='true' and expected in labels:
+            return n
+        if kind=='dialog' and n.get('package') in ('android',PACKAGE) and n.get('clickable')=='true' and n.get('enabled')=='true' and (expected in labels or n.get('resource-id')=='android:id/button1'):
+            return n
+        if kind=='visible' and expected in labels:
+            return n
+    return None
+
+def evidence_xml(name,raw):
+    # Never echo input values into Actions logs or stored XML diagnostics.
+    root=ET.fromstring(raw)
+    for n in root.iter('node'):
+        if n.get('class')=='android.widget.EditText':
+            n.set('text','[redacted]')
+    (EVIDENCE/name).write_text(ET.tostring(root,encoding='unicode'))
+
+def wait(label, attempts=12, scroll=False, dialog_action=False, kind='visible'):
     for _ in range(attempts):
         try:
             raw=ui()
-            (EVIDENCE/'latest-ui.xml').write_text(raw)
+            evidence_xml('latest-ui.xml',raw)
             nodes=list(ET.fromstring(raw).iter('node'))
-            if dialog_action and not any((n.get('text') or '').casefold() == 'spot added' for n in nodes):
-                continue
-            for el in nodes:
-                labels=[(el.get(attr) or '').strip().casefold() for attr in ('text','content-desc')]
-                if label.strip().casefold() in labels or (dialog_action and el.get('resource-id') == 'android:id/button1'):
+            if not dialog_action or any((n.get('text') or '').casefold()=='spot added' for n in nodes):
+                el=select_node(nodes,label,'dialog' if dialog_action else kind)
+                if el is not None:
                     bounds=list(map(int,re.findall(r'\d+',el.get('bounds',''))))
                     if len(bounds)==4 and bounds[0]<bounds[2] and bounds[1]<bounds[3]:
                         return ((bounds[0]+bounds[2])//2,(bounds[1]+bounds[3])//2)
@@ -37,9 +60,25 @@ def tap(label, **kwargs):
     x,y=wait(label,**kwargs)
     adb('shell','input','tap',str(x),str(y))
 
-def enter(label,value,**kwargs):
-    tap(label,**kwargs)
+def focused_input(kind):
+    nodes=[n for n in ET.fromstring(ui()).iter('node') if n.get('package')==PACKAGE and n.get('class')=='android.widget.EditText' and n.get('focused')=='true']
+    if len(nodes)!=1 or (nodes[0].get('password')=='true')!=(kind=='password'):
+        raise AssertionError('Expected input did not receive focus: '+kind)
+    return nodes[0]
+
+def enter(label,value,kind,**kwargs):
+    tap(label,kind=kind,**kwargs)
+    before=focused_input(kind).get('text') or ''
+    if before and before.strip().casefold()!=label.casefold():
+        raise AssertionError('Expected an empty fixture input: '+kind)
     adb('shell','input','text',value)
+    after=focused_input(kind).get('text') or ''
+    expected=value.replace('%s',' ')
+    if kind=='password':
+        if len(after)!=len(expected) or after==before:
+            raise AssertionError('Password input did not accept the expected fixture length')
+    elif after!=expected:
+        raise AssertionError('Fixture input value did not match: '+kind)
 
 def dismiss_keyboard_if_visible(stage):
     # A bare BACK exits a cold-start deep link when no IME is showing.
@@ -48,13 +87,13 @@ def dismiss_keyboard_if_visible(stage):
     print(f'QA {stage}: IME shown={shown}',flush=True)
     if shown:
         raw=ui()
-        (EVIDENCE/f'{stage}-before-ime-back.xml').write_text(raw)
+        evidence_xml(f'{stage}-before-ime-back.xml',raw)
         if not any(n.get('package')==PACKAGE for n in ET.fromstring(raw).iter('node')):
             raise AssertionError(f'{stage}: SkateQuest lost foreground before keyboard dismissal')
         adb('shell','input','keyevent','4')
         time.sleep(0.5)
     raw=ui()
-    (EVIDENCE/f'{stage}-before-submit.xml').write_text(raw)
+    evidence_xml(f'{stage}-before-submit.xml',raw)
     if not any(n.get('package')==PACKAGE for n in ET.fromstring(raw).iter('node')):
         raise AssertionError(f'{stage}: SkateQuest lost foreground before form submit')
 
@@ -100,7 +139,7 @@ def launch_foreground(route):
     recovered=False
     for attempt in range(8):
         raw=ui()
-        (EVIDENCE/'latest-ui.xml').write_text(raw)
+        evidence_xml('latest-ui.xml',raw)
         nodes=list(ET.fromstring(raw).iter('node'))
         if any(n.get('package')=='android' and n.get('resource-id')=='android:id/aerr_close' for n in nodes):
             if recovered or not recover_system_launcher(raw):
@@ -142,14 +181,14 @@ def main():
     launch_foreground('sessions')
     try: tap('Dismiss beta notice',attempts=2)
     except AssertionError: pass
-    enter('Email','synthetic@example.test',scroll=True)
-    enter('Password','Synthetic-qa-42',scroll=True)
+    enter('Email','synthetic@example.test','email',scroll=True)
+    enter('Password','Synthetic-qa-42','password',scroll=True)
     dismiss_keyboard_if_visible('auth')
-    tap('Sign In',scroll=True)
+    tap('Sign In',kind='action',scroll=True)
     wait('Synthetic ledge session')
     assert_event('logins','authenticatedReads')
     snap('01-signed-in-sessions')
-    tap("I'm In")
+    tap("I'm In",kind='action')
     wait("I'm Going")
     assert_event('rsvpWrites')
     adb('shell','am','force-stop',PACKAGE)
@@ -161,13 +200,13 @@ def main():
     assert_event('rsvpReadbacks')
     snap('02-rsvp-survives-relaunch')
     deep('map')
-    tap('Add a skate spot')
-    try: tap('Use current location',attempts=3)
+    tap('Add a skate spot',kind='action')
+    try: tap('Use current location',kind='action',attempts=3)
     except AssertionError: pass
     maybe_allow()
-    enter('Downtown ledges','Synthetic%sQA%sSpot',scroll=True)
+    enter('Downtown ledges','Synthetic%sQA%sSpot','spot-name',scroll=True)
     dismiss_keyboard_if_visible('add-spot')
-    tap('SAVE REAL SPOT',scroll=True)
+    tap('SAVE REAL SPOT',kind='action',scroll=True)
     wait('Spot added')
     assert_event('spotWrites','detailReads')
     snap('03-spot-read-back')
