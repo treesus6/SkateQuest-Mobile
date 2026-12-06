@@ -134,8 +134,18 @@ def recover_system_launcher(raw):
                 return True
     return False
 
+def launch(route):
+    if route is not None:
+        deep(route)
+        return
+    result=adb('shell','cmd','package','resolve-activity','--brief','-a','android.intent.action.MAIN','-c','android.intent.category.LAUNCHER',PACKAGE)
+    component=result.strip().splitlines()[-1]
+    if not component.startswith(PACKAGE+'/'):
+        raise AssertionError('Could not resolve SkateQuest launcher')
+    adb('shell','am','start','-W','-n',component)
+
 def launch_foreground(route):
-    deep(route)
+    launch(route)
     recovered=False
     for attempt in range(8):
         raw=ui()
@@ -146,13 +156,13 @@ def launch_foreground(route):
                 raise AssertionError('Android system ANR dialog is blocking the app; see latest UI evidence')
             recovered=True
             time.sleep(2)
-            deep(route)
+            launch(route)
             continue
         focus,resumed=focus_snapshot()
         app_pid=subprocess.run(['adb','shell','pidof',PACKAGE],check=False,timeout=15,capture_output=True,text=True).stdout.strip()
         app_ui=any(n.get('package')==PACKAGE for n in nodes)
         if app_pid and app_ui and any(PACKAGE+'/' in line for line in focus+resumed) and not any('Application Error' in line for line in focus):
-            print('QA app foreground established: '+route,flush=True)
+            print('QA app foreground established: '+(route or 'launcher'),flush=True)
             return
         time.sleep(2)
     raise AssertionError('SkateQuest did not become foreground; see window and UI evidence')
@@ -168,6 +178,32 @@ def assert_event(*events):
 
 def snap(name):
     (EVIDENCE/f'{name}.png').write_bytes(adb('exec-out','screencap','-p',binary=True))
+
+def await_post_done_map():
+    # No touches or deep links here: only navigation caused by the app's Done action may pass.
+    started=time.monotonic()
+    snap('03b-immediately-after-done')
+    last='no usable hierarchy'
+    for attempt in range(8):
+        try:
+            raw=ui()
+            evidence_xml(f'post-done-{attempt+1:02}.xml',raw)
+            nodes=list(ET.fromstring(raw).iter('node'))
+            state=upstream()
+            home=select_node(nodes,'HOME','action')
+            map_tab=select_node(nodes,'MAP','action')
+            spot=select_node(nodes,'Open Synthetic QA Spot','visible')
+            map_add=select_node(nodes,'Add a skate spot','action')
+            last=f"home-selected={home is not None and home.get('selected')=='true'} map-selected={map_tab is not None and map_tab.get('selected')=='true'} map-add={map_add is not None} spot={spot is not None} map-read-after-write={state['mapReadsAfterWrite']}"
+            print(f'QA after Done +{time.monotonic()-started:.1f}s: {last}',flush=True)
+            if attempt in (0,2,5) or (spot is not None and map_add is not None):
+                snap(f'post-done-{attempt+1:02}')
+            if spot is not None and map_add is not None and state['mapReadsAfterWrite']>0:
+                return
+        except (ValueError,ET.ParseError,subprocess.SubprocessError) as err:
+            print(f'QA after Done hierarchy attempt {attempt+1} unavailable: {type(err).__name__}',flush=True)
+        time.sleep(2)
+    raise AssertionError('Done did not automatically return to a refreshed map: '+last)
 
 def main():
     assert_boot_ready()
@@ -199,7 +235,18 @@ def main():
     wait("I'm Going")
     assert_event('rsvpReadbacks')
     snap('02-rsvp-survives-relaunch')
-    deep('map')
+    # Use the actual launcher and bottom navigation, not a /map deep link.
+    adb('shell','am','force-stop',PACKAGE)
+    launch_foreground(None)
+    try: tap('Dismiss beta notice',kind='action',attempts=2)
+    except AssertionError: pass
+    wait('HOME',kind='action')
+    snap('02b-home-through-launcher')
+    tap('MAP',kind='action')
+    wait('Add a skate spot',kind='action')
+    evidence_xml('02c-map-before-add.xml',ui())
+    snap('02c-map-before-add')
+    print('QA: Map opened using the bottom Map tab before opening Add Spot',flush=True)
     tap('Add a skate spot',kind='action')
     try: tap('Use current location',kind='action',attempts=3)
     except AssertionError: pass
@@ -212,7 +259,7 @@ def main():
     snap('03-spot-read-back')
     print('PASS: authenticated spot write and detail readback', upstream(), flush=True)
     tap('Done',dialog_action=True)
-    wait('Open Synthetic QA Spot')
+    await_post_done_map()
     assert_event('mapReadsAfterWrite')
     snap('04-spot-on-map')
     print('PASS: password sign-in, RSVP persisted after relaunch, spot saved/read back/visible on map against synthetic backend.')
