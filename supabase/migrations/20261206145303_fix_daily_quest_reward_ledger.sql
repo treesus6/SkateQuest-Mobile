@@ -1,3 +1,11 @@
+-- Reconstructed from the live Supabase migration history.
+-- Remote version 20261206145303 (name: fix_daily_quest_reward_ledger) was applied to production via the
+-- Management API, so no local file existed for it and the Supabase
+-- branching check failed ('Remote migration versions not found in
+-- local migrations directory'). The SQL below is the exact recorded
+-- statement from supabase_migrations.schema_migrations. Do not edit
+-- the body: it must stay identical to what is live.
+
 -- Preserve the deployed quest predicates and record XP before applying it.
 begin;
 
