@@ -29,8 +29,37 @@ function getRuntimeBaseUrl(): string {
   return '';
 }
 
+type InstallPrompt = Event & {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+};
+
 export default function PwaInstallGuide() {
   const [visible, setVisible] = useState(false);
+  const [apple, setApple] = useState(false);
+  const [installPrompt, setInstallPrompt] = useState<InstallPrompt | null>(null);
+
+  function dismiss() {
+    try {
+      localStorage.setItem(DISMISSED_KEY, 'true');
+    } catch {
+      // Private browsing may block storage.
+    }
+    setVisible(false);
+  }
+
+  async function install() {
+    if (!installPrompt) return;
+    try {
+      await installPrompt.prompt();
+      const choice = await installPrompt.userChoice;
+      if (choice.outcome === 'accepted') setVisible(false);
+    } catch {
+      // Keep manual browser installation instructions available.
+    } finally {
+      setInstallPrompt(null);
+    }
+  }
 
   useEffect(() => {
     const runtimeBaseUrl = getRuntimeBaseUrl();
@@ -47,8 +76,34 @@ export default function PwaInstallGuide() {
     const standalone =
       window.matchMedia('(display-mode: standalone)').matches ||
       (navigator as Navigator & { standalone?: boolean }).standalone;
-    const isiPhone = /iPhone|iPod/.test(navigator.userAgent);
-    setVisible(Boolean(isiPhone && !standalone && localStorage.getItem(DISMISSED_KEY) !== 'true'));
+    const isiOS = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const android = /Android/i.test(navigator.userAgent);
+    let dismissed = false;
+    try {
+      dismissed = localStorage.getItem(DISMISSED_KEY) === 'true';
+    } catch {
+      // Installation remains available when local storage is blocked.
+    }
+    setApple(isiOS);
+    setVisible(Boolean((isiOS || android) && !standalone && !dismissed));
+
+    const onInstallPrompt = (event: Event) => {
+      if (standalone || dismissed) return;
+      event.preventDefault();
+      setInstallPrompt(event as InstallPrompt);
+      setVisible(true);
+    };
+    const onInstalled = () => {
+      setInstallPrompt(null);
+      setVisible(false);
+    };
+    window.addEventListener('beforeinstallprompt', onInstallPrompt);
+    window.addEventListener('appinstalled', onInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onInstallPrompt);
+      window.removeEventListener('appinstalled', onInstalled);
+    };
   }, []);
 
   if (!visible) return null;
@@ -75,17 +130,27 @@ export default function PwaInstallGuide() {
         Add SkateQuest to your Home Screen
       </Text>
       <Text selectable style={{ color: '#D1D5DB', marginTop: 7, lineHeight: 20 }}>
-        In Safari, tap Share, then “Add to Home Screen” for a full-screen app experience.
+        {apple
+          ? 'In Safari, tap Share, then “Add to Home Screen” for a full-screen app experience.'
+          : 'Open your browser menu and choose Install app or Add to Home screen.'}
       </Text>
+      {installPrompt && (
+        <Pressable
+          accessibilityRole="button"
+          onPress={install}
+          style={{ marginTop: 12, borderRadius: 10, backgroundColor: '#D2673D', padding: 12 }}
+        >
+          <Text style={{ color: '#05070B', fontWeight: '900', textAlign: 'center' }}>
+            Install SkateQuest
+          </Text>
+        </Pressable>
+      )}
       <Pressable
         accessibilityRole="button"
-        onPress={() => {
-          localStorage.setItem(DISMISSED_KEY, 'true');
-          setVisible(false);
-        }}
+        onPress={dismiss}
         style={{ alignSelf: 'flex-end', marginTop: 12, padding: 10 }}
       >
-        <Text style={{ color: '#F09A78', fontWeight: '800' }}>Got it</Text>
+        <Text style={{ color: '#F09A78', fontWeight: '800' }}>Not now</Text>
       </Pressable>
     </View>
   );
