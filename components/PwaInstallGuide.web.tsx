@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 
 const DISMISSED_KEY = 'skatequest:pwa-install-dismissed';
@@ -36,10 +36,13 @@ type InstallPrompt = Event & {
 
 export default function PwaInstallGuide() {
   const [visible, setVisible] = useState(false);
+  const dismissedRef = useRef(false);
   const [apple, setApple] = useState(false);
   const [installPrompt, setInstallPrompt] = useState<InstallPrompt | null>(null);
 
   function dismiss() {
+    dismissedRef.current = true;
+    setInstallPrompt(null);
     try {
       localStorage.setItem(DISMISSED_KEY, 'true');
     } catch {
@@ -85,11 +88,12 @@ export default function PwaInstallGuide() {
     } catch {
       // Installation remains available when local storage is blocked.
     }
+    dismissedRef.current = dismissed;
     setApple(isiOS);
     setVisible(Boolean((isiOS || android) && !standalone && !dismissed));
 
     const onInstallPrompt = (event: Event) => {
-      if (standalone || dismissed) return;
+      if (standalone || dismissedRef.current) return;
       event.preventDefault();
       setInstallPrompt(event as InstallPrompt);
       setVisible(true);
