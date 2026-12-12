@@ -227,7 +227,19 @@ def main():
     enter('Password','Synthetic-qa-42','password',scroll=True)
     dismiss_keyboard_if_visible('auth')
     tap('Sign In',kind='action',scroll=True)
-    assert_event('logins')
+    # The previous run checked the counter immediately after the UI tap.
+    # Wait for asynchronous auth before treating a zero count as a failure.
+    deadline=time.monotonic()+30
+    while time.monotonic()<deadline:
+        state=upstream()
+        if state['logins'] or state['authRejected']:
+            break
+        time.sleep(0.5)
+    state=upstream()
+    if not state['logins']:
+        evidence_xml('02-sign-in-not-confirmed.xml',ui())
+        snap('02-sign-in-not-confirmed')
+        raise AssertionError(f"Fixture sign-in did not complete: attempts={state['authAttempts']}, rejected={state['authRejected']}")
     try:
         wait('HOME',kind='action')
         wait('MAP',kind='action')

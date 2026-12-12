@@ -5,7 +5,7 @@ const user={id:userId,aud:'authenticated',role:'authenticated',email:'synthetic@
 const enc=v=>Buffer.from(JSON.stringify(v)).toString('base64url');
 const jwt=enc({alg:'HS256',typ:'JWT'})+'.'+enc({sub:userId,aud:'authenticated',role:'authenticated',iat:Math.floor(Date.now()/1000),exp:Math.floor(Date.now()/1000)+7200})+'.Zml4dHVyZQ';
 const session={id:sessionId,title:'Synthetic ledge session',spot_id:null,spot_name:'Synthetic park',scheduled_time:new Date(Date.now()+86400000).toISOString(),description:'QA fixture',creator_id:hostId,max_participants:4,participants:[hostId]};
-const event={logins:0,authenticatedReads:0,rsvpWrites:0,rsvpReadbacks:0,spotWrites:0,detailReads:0,mapReadsAfterWrite:0,referralReads:0,referralWrites:0,referralReadbacks:0,legacyReferralReads:0};
+const event={logins:0,authAttempts:0,authRejected:0,authenticatedReads:0,rsvpWrites:0,rsvpReadbacks:0,spotWrites:0,detailReads:0,mapReadsAfterWrite:0,referralReads:0,referralWrites:0,referralReadbacks:0,legacyReferralReads:0};
 let spot=null;
 let referral=null;
 const server=http.createServer(async(req,res)=>{
@@ -19,7 +19,11 @@ const server=http.createServer(async(req,res)=>{
     if(p==='/auth/v1/token'&&req.method==='POST'){
       const b=await payload();
       const grant=url.searchParams.get('grant_type');
-      if(!((grant==='password'&&b.email===user.email&&b.password==='Synthetic-qa-42')||(grant==='refresh_token'&&b.refresh_token==='synthetic-refresh'))) return send({error_code:'invalid_credentials',msg:'Invalid synthetic login'},400);
+      if(grant==='password') event.authAttempts++;
+      if(!((grant==='password'&&b.email===user.email&&b.password==='Synthetic-qa-42')||(grant==='refresh_token'&&b.refresh_token==='synthetic-refresh'))) {
+        if(grant==='password') event.authRejected++;
+        return send({error_code:'invalid_credentials',msg:'Invalid synthetic login'},400);
+      }
       if(grant==='password') event.logins++;
       return send({user,access_token:jwt,token_type:'bearer',expires_in:7200,refresh_token:'synthetic-refresh'});
     }
