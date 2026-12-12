@@ -12,6 +12,7 @@ import {
   Alert,
 } from 'react-native';
 import { Plus, X, Users, Zap, Copy, UserPlus } from 'lucide-react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Clipboard from 'expo-clipboard';
 import { useAuthStore } from '../stores/useAuthStore';
 import { referralService } from '../lib/referralService';
@@ -20,6 +21,7 @@ import { Logger } from '../lib/logger';
 
 export default function ReferralScreen() {
   const { user } = useAuthStore();
+  const { bottom } = useSafeAreaInsets();
   const [codes, setCodes] = useState<any[]>([]);
   const [stats, setStats] = useState<any>(null);
   const [loading, setLoading] = useState(true);
@@ -167,7 +169,11 @@ export default function ReferralScreen() {
 
       <Modal visible={modalVisible} animationType="slide" transparent onRequestClose={() => setModalVisible(false)}>
         <View className="flex-1 bg-black/70 justify-end">
-          <View className="bg-[#10151D] border border-[#2A303A] rounded-t-[28px] p-5">
+          <View
+            testID="referral-create-sheet"
+            style={{ paddingBottom: bottom + 20 }}
+            className="bg-[#10151D] border border-[#2A303A] rounded-t-[28px] p-5"
+          >
             <View className="w-10 h-1 bg-[#343B47] rounded-full self-center mb-4" />
             <View className="flex-row items-start justify-between gap-3">
               <View className="flex-1">
@@ -190,6 +196,7 @@ export default function ReferralScreen() {
               autoCapitalize="characters"
             />
             <Pressable
+              accessibilityRole="button"
               disabled={!newCode.trim()}
               onPress={handleCreateCode}
               className={`px-4 py-4 rounded-xl items-center mt-4 ${newCode.trim() ? 'bg-[#D2673D]' : 'bg-[#353B45]'}`}
