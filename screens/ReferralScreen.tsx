@@ -12,6 +12,7 @@ import {
   Alert,
 } from 'react-native';
 import { Plus, X, Users, Zap, Copy, UserPlus } from 'lucide-react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Clipboard from 'expo-clipboard';
 import { useAuthStore } from '../stores/useAuthStore';
 import { referralService } from '../lib/referralService';
@@ -20,9 +21,11 @@ import { Logger } from '../lib/logger';
 
 export default function ReferralScreen() {
   const { user } = useAuthStore();
+  const { bottom } = useSafeAreaInsets();
   const [codes, setCodes] = useState<any[]>([]);
   const [stats, setStats] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [modalVisible, setModalVisible] = useState(false);
   const [newCode, setNewCode] = useState('');
@@ -36,7 +39,9 @@ export default function ReferralScreen() {
       ]);
       setCodes(codesData);
       setStats(statsData);
+      setLoadFailed(false);
     } catch (error) {
+      setLoadFailed(true);
       Logger.error('Failed to load referral data', error);
     } finally {
       setLoading(false);
@@ -72,6 +77,26 @@ export default function ReferralScreen() {
     return (
       <SafeAreaView className="flex-1 bg-[#07090D] items-center justify-center">
         <ActivityIndicator size="large" color="#D2673D" />
+      </SafeAreaView>
+    );
+  }
+
+  if (loadFailed) {
+    return (
+      <SafeAreaView className="flex-1 bg-[#07090D] items-center justify-center px-8">
+        <Text accessibilityRole="alert" className="text-white text-xl font-black">
+          Could not load referrals
+        </Text>
+        <Text className="text-[#A4ACB8] text-sm text-center mt-2">
+          Your codes and rewards are unavailable right now. Try loading them again.
+        </Text>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => { setLoading(true); void loadData(); }}
+          className="mt-4 bg-[#D2673D] px-5 py-3 rounded-xl"
+        >
+          <Text className="text-white font-black">Try again</Text>
+        </Pressable>
       </SafeAreaView>
     );
   }
@@ -144,7 +169,11 @@ export default function ReferralScreen() {
 
       <Modal visible={modalVisible} animationType="slide" transparent onRequestClose={() => setModalVisible(false)}>
         <View className="flex-1 bg-black/70 justify-end">
-          <View className="bg-[#10151D] border border-[#2A303A] rounded-t-[28px] p-5">
+          <View
+            testID="referral-create-sheet"
+            style={{ paddingBottom: bottom + 20 }}
+            className="bg-[#10151D] border border-[#2A303A] rounded-t-[28px] p-5"
+          >
             <View className="w-10 h-1 bg-[#343B47] rounded-full self-center mb-4" />
             <View className="flex-row items-start justify-between gap-3">
               <View className="flex-1">
@@ -167,6 +196,7 @@ export default function ReferralScreen() {
               autoCapitalize="characters"
             />
             <Pressable
+              accessibilityRole="button"
               disabled={!newCode.trim()}
               onPress={handleCreateCode}
               className={`px-4 py-4 rounded-xl items-center mt-4 ${newCode.trim() ? 'bg-[#D2673D]' : 'bg-[#353B45]'}`}
