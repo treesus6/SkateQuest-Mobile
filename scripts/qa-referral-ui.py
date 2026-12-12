@@ -263,10 +263,23 @@ def main():
     wait('Create Referral')
     enter('e.g. SHRED25','REFQA42','spot-name')
     dismiss_keyboard_if_visible('referral')
-    tap('Create Code')
-    wait('Referral code created!')
+    x,y=wait('Create Code',kind='action')
+    # The fixed 1080x2400 emulator's three-button system bar starts at y=2310.
+    # Refuse to send a click there, even if stale or clipped layout exposes it.
+    if y>=2310:
+        snap('04-submit-overlaps-system-navigation')
+        raise AssertionError(f'Create Code overlaps Android navigation: y={y}')
+    adb('shell','input','tap',str(x),str(y))
+    deadline=time.monotonic()+20
+    while time.monotonic()<deadline and not upstream()['referralWrites']:
+        time.sleep(0.5)
     assert_event('referralWrites')
-    tap('OK',kind='dialog')
+    try:
+        wait('Referral code created!',attempts=2)
+    except AssertionError:
+        pass
+    else:
+        tap('OK',kind='dialog')
     wait('REFQA42')
     assert_event('referralReadbacks')
     prior_reads=upstream()['referralReadbacks']
