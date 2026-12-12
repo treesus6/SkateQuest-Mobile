@@ -23,6 +23,7 @@ export default function ReferralScreen() {
   const [codes, setCodes] = useState<any[]>([]);
   const [stats, setStats] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [modalVisible, setModalVisible] = useState(false);
   const [newCode, setNewCode] = useState('');
@@ -36,7 +37,9 @@ export default function ReferralScreen() {
       ]);
       setCodes(codesData);
       setStats(statsData);
+      setLoadFailed(false);
     } catch (error) {
+      setLoadFailed(true);
       Logger.error('Failed to load referral data', error);
     } finally {
       setLoading(false);
@@ -72,6 +75,26 @@ export default function ReferralScreen() {
     return (
       <SafeAreaView className="flex-1 bg-[#07090D] items-center justify-center">
         <ActivityIndicator size="large" color="#D2673D" />
+      </SafeAreaView>
+    );
+  }
+
+  if (loadFailed) {
+    return (
+      <SafeAreaView className="flex-1 bg-[#07090D] items-center justify-center px-8">
+        <Text accessibilityRole="alert" className="text-white text-xl font-black">
+          Could not load referrals
+        </Text>
+        <Text className="text-[#A4ACB8] text-sm text-center mt-2">
+          Your codes and rewards are unavailable right now. Try loading them again.
+        </Text>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => { setLoading(true); void loadData(); }}
+          className="mt-4 bg-[#D2673D] px-5 py-3 rounded-xl"
+        >
+          <Text className="text-white font-black">Try again</Text>
+        </Pressable>
       </SafeAreaView>
     );
   }
