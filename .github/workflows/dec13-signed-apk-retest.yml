@@ -1,0 +1,61 @@
+name: SkateQuest exact signed APK retest
+on:
+  push:
+    branches: [qa/dec13-signed-apk-retest]
+    paths: ['.github/workflows/dec13-signed-apk-retest.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  retest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dcf940f8c394885865c1e42e8a718639de026401
+          persist-credentials: false
+      - uses: android-actions/setup-android@v4
+      - name: Retrieve and verify exact signed APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          API=https://api.github.com/repos/treesus6/SkateQuest-Mobile/actions/artifacts/16686575007
+          curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" "$API" > /tmp/skatequest-build.json
+          jq -e '.workflow_run.id == 49133640109 and .workflow_run.head_sha == "dcf940f8c394885865c1e42e8a718639de026401" and .expired == false' /tmp/skatequest-build.json
+          curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" "$API/zip" -o /tmp/skatequest-signed.zip
+          echo '5be2560441fa74e5c9abc11fca23b91a4507f6d13e042c6bc482f22a1a2720a8  /tmp/skatequest-signed.zip' | sha256sum -c -
+          unzip -p /tmp/skatequest-signed.zip skatequest.apk > /tmp/skatequest.apk
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          "$tools/apksigner" verify --verbose --print-certs /tmp/skatequest.apk > /tmp/skatequest-signature.txt
+          grep -Fix 'Signer #1 certificate SHA-256 digest: 2fc959ad2a2940ba8b831b3b5250adcf45fb8148f9c83c50c3f84baa3c8a3a0b' /tmp/skatequest-signature.txt
+          "$tools/aapt" dump badging /tmp/skatequest.apk > /tmp/skatequest-badging.txt
+          grep -F "package: name='com.treesus6.skatequest'" /tmp/skatequest-badging.txt
+      - name: Prepare isolated emulator runner
+        run: |
+          test -c /dev/kvm
+          sudo chmod 666 /dev/kvm
+      - name: Check Android is responsive, then test cold launch and relaunch
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 3072M
+          heap-size: 384M
+          script: |
+            mkdir -p /tmp/skatequest-retest
+            adb shell getconf PAGE_SIZE | tee /tmp/skatequest-retest/page-size.txt
+            timeout 45s adb shell am start -W -a android.settings.SETTINGS > /tmp/skatequest-retest/settings.txt
+            timeout 150s bash -c 'until adb shell dumpsys window windows | grep -m1 "mCurrentFocus=" | tee /tmp/skatequest-retest/health-focus.txt | grep -q "com.android.settings/"; do sleep 3; done'
+            SMOKE_EVIDENCE_DIR=/tmp/skatequest-retest bash scripts/android-smoke.sh
+      - name: Keep retest evidence
+        uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: skatequest-exact-signed-apk-retest
+          path: /tmp/skatequest-retest/
+          if-no-files-found: warn
+          retention-days: 14
