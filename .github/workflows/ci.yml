@@ -1,62 +1,31 @@
 name: CI
-
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
-
 permissions:
   contents: read
-
 jobs:
   lint-typecheck-test:
     name: Lint, Typecheck, Test & Expo Doctor
     runs-on: ubuntu-latest
-
+    timeout-minutes: 35
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-
       - name: Setup Node 22.22.1
         uses: actions/setup-node@v7
         with:
           node-version: '22.22.1'
           cache: npm
-
-      - name: Install dependencies
-        run: |
-          # Remove rnmapbox for CI install, then provide a lightweight type/runtime stub.
-          node -e "const fs=require('fs'),p=JSON.parse(fs.readFileSync('package.json'));delete p.dependencies['@rnmapbox/maps'];fs.writeFileSync('package.json',JSON.stringify(p,null,2))"
-
-          npm ci
-
-          # Restore the real manifest so Expo Doctor validates the project as committed.
-          git checkout -- package.json
-
-          mkdir -p node_modules/@rnmapbox/maps
-          echo '{"name":"@rnmapbox/maps","version":"10.3.2","main":"index.js","types":"index.d.ts"}' > node_modules/@rnmapbox/maps/package.json
-          echo 'module.exports={};' > node_modules/@rnmapbox/maps/index.js
-          printf 'declare namespace MapboxGL {\n  type Camera = any;\n  type MapView = any;\n  const StyleURL: { [key: string]: string };\n  const MapView: any;\n  const Camera: any;\n  const UserLocation: any;\n  const ShapeSource: any;\n  const CircleLayer: any;\n  const SymbolLayer: any;\n  const LineLayer: any;\n  const PointAnnotation: any;\n  const Images: any;\n  const MarkerView: any;\n  const Callout: any;\n  function setAccessToken(token: string | undefined): void;\n}\nexport = MapboxGL;\n' > node_modules/@rnmapbox/maps/index.d.ts
-
-      - name: TypeScript typecheck
-        run: |
-          npx tsc --noEmit 2>&1 \
-            | grep -v node_modules \
-            | grep -v __tests__ \
-            | grep -v ".d.ts" \
-            | tee /tmp/ts-errors.txt
-          if grep -q "error TS" /tmp/ts-errors.txt; then
-            echo "TypeScript errors found!"
-            exit 1
-          fi
-
+      - name: Install real locked dependencies
+        run: npm ci
+      - name: TypeScript typecheck without filtering errors
+        run: npm run type-check
       - name: ESLint
         run: npx eslint . --max-warnings=0
-
       - name: Jest
         run: npm test -- --runInBand
-
       - name: Expo Doctor
-        # Pin the doctor so CI does not silently change validation rules between runs.
         run: npx expo-doctor@1.20.2
