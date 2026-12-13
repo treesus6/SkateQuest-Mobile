@@ -12,6 +12,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useLocalSearchParams } from 'expo-router';
 import { Crosshair, Clock3, MapPin, Radio, Send, ShieldCheck, Users } from 'lucide-react-native';
 import { supabase } from '../lib/supabase';
 import { spotsService } from '../lib/spotsService';
@@ -38,6 +39,10 @@ interface NearbySpot {
 
 export default function LiveCheckInScreen() {
   const { user } = useAuthStore();
+  const { spotId } = useLocalSearchParams<{ spotId?: string | string[] }>();
+  const fromMap = spotId !== undefined;
+  const routeSpotId = typeof spotId === 'string' ? spotId.trim() : '';
+
   const [checkins, setCheckins] = useState<CheckIn[]>([]);
   const [nearbySpots, setNearbySpots] = useState<NearbySpot[]>([]);
   const [selectedSpotId, setSelectedSpotId] = useState('');
@@ -46,6 +51,9 @@ export default function LiveCheckInScreen() {
   const [loading, setLoading] = useState(false);
   const [locating, setLocating] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [mapSpotUnavailable, setMapSpotUnavailable] = useState(false);
+  const spotForSubmit = !fromMap || selectedSpotId === routeSpotId ? selectedSpotId : '';
+
 
   useEffect(() => {
     void loadCheckins();
@@ -72,12 +80,29 @@ export default function LiveCheckInScreen() {
     }
     try {
       setLocating(true);
+      if (fromMap) {
+        setVerifiedPosition(null);
+        setSelectedSpotId('');
+        setNearbySpots([]);
+        setMapSpotUnavailable(false);
+      }
       const position = await getVerifiedCoordinates();
       const { data, error } = await spotsService.getNearby(position.latitude, position.longitude, 5000);
       if (error) throw error;
       const spots = ((data || []) as NearbySpot[]).filter(
         spot => spot?.id && spot?.name && Number.isFinite(Number(spot.latitude)) && Number.isFinite(Number(spot.longitude))
       );
+      if (fromMap) {
+        const target = spots.find(spot => spot.id === routeSpotId);
+        if (!target) {
+          setMapSpotUnavailable(true);
+          return;
+        }
+        setVerifiedPosition(position);
+        setNearbySpots([target]);
+        setSelectedSpotId(target.id);
+        return;
+      }
       setVerifiedPosition(position);
       setNearbySpots(spots);
       setSelectedSpotId(current => (spots.some(spot => spot.id === current) ? current : spots[0]?.id || ''));
@@ -96,7 +121,7 @@ export default function LiveCheckInScreen() {
       Alert.alert('Sign in required', 'Sign in before checking in.');
       return;
     }
-    if (!selectedSpotId || !verifiedPosition) {
+    if (!spotForSubmit || !verifiedPosition || locating) {
       Alert.alert('Choose a real nearby spot', 'Use your location first, then choose the spot where you are skating.');
       return;
     }
@@ -105,7 +130,7 @@ export default function LiveCheckInScreen() {
       setLoading(true);
       const freshPosition = await getVerifiedCoordinates();
       const { data, error } = await supabase.rpc('verified_live_check_in', {
-        p_spot_id: selectedSpotId,
+        p_spot_id: spotForSubmit,
         p_latitude: freshPosition.latitude,
         p_longitude: freshPosition.longitude,
         p_message: message.trim() || null,
@@ -180,6 +205,11 @@ export default function LiveCheckInScreen() {
                 <Text style={s.locationButtonText}>{locating ? 'Finding real spots…' : 'Use my location'}</Text>
               </TouchableOpacity>
 
+              {fromMap && mapSpotUnavailable && (
+                <Text accessibilityLiveRegion="polite" style={s.verifyNote}>
+                  That map spot is not nearby. Move closer and try again.
+                </Text>
+              )}
               {nearbySpots.length > 0 ? (
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.spotChips}>
                   {nearbySpots.slice(0, 20).map(spot => {
@@ -204,9 +234,9 @@ export default function LiveCheckInScreen() {
                 multiline
               />
               <TouchableOpacity
-                style={[s.btn, (!selectedSpotId || loading) && s.btnDis]}
+                style={[s.btn, (!spotForSubmit || locating || loading) && s.btnDis]}
                 onPress={() => void checkIn()}
-                disabled={!selectedSpotId || loading}
+                disabled={!spotForSubmit || locating || loading}
               >
                 {loading ? <ActivityIndicator size="small" color="#fff" /> : <Send size={17} color="#fff" />}
                 <Text style={s.btnTxt}>{loading ? 'Verifying…' : "I'm skating here"}</Text>

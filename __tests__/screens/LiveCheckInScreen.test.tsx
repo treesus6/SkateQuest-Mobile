@@ -1,0 +1,65 @@
+import React from 'react';
+import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import LiveCheckInScreen from '../../screens/LiveCheckInScreen';
+
+const mockRpc = jest.fn();
+const mockNearby = jest.fn();
+const mockCoordinates = jest.fn();
+const mockLimit = jest.fn();
+const mockOther = { id: 'other', name: 'Other Park', latitude: 42, longitude: -122 };
+const mockTarget = { ...mockOther, id: 'target', name: 'Chosen Park' };
+let mockRouteId: string | undefined = 'target';
+
+jest.mock('expo-router', () => ({ useLocalSearchParams: () => ({ spotId: mockRouteId }) }));
+jest.mock('../../stores/useAuthStore', () => ({ useAuthStore: () => ({ user: { id: 'me' } }) }));
+jest.mock('../../lib/spotsService', () => ({ spotsService: { getNearby: (...args: unknown[]) => mockNearby(...args) } }));
+jest.mock('../../lib/verifiedLocation', () => ({ getVerifiedCoordinates: () => mockCoordinates() }));
+jest.mock('../../lib/supabase', () => ({
+  supabase: {
+    rpc: (...args: unknown[]) => mockRpc(...args),
+    from: () => ({ select: () => ({ gt: () => ({ order: () => ({ limit: mockLimit }) }) }) }),
+  },
+}));
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockRouteId = 'target';
+  mockCoordinates.mockResolvedValueOnce({ latitude: 42, longitude: -122 }).mockResolvedValueOnce({ latitude: 42.0001, longitude: -122 });
+  mockLimit.mockResolvedValue({ data: [], error: null });
+  mockRpc.mockResolvedValue({ data: { spot_name: 'Chosen Park', distance_meters: 5 }, error: null });
+});
+
+it('does not check in until explicitly confirmed and submits fresh GPS for the selected map spot, not the first nearby spot', async () => {
+  mockNearby.mockResolvedValue({ data: [mockOther, mockTarget], error: null });
+  const view = await render(<LiveCheckInScreen />);
+  expect(mockCoordinates).not.toHaveBeenCalled();
+  await fireEvent.press(view.getByText('Use my location'));
+  await waitFor(() => expect(view.getByText('Chosen Park')).toBeTruthy());
+  expect(view.queryByText('Other Park')).toBeNull();
+  expect(mockRpc).not.toHaveBeenCalled();
+  await fireEvent.press(view.getByText("I'm skating here"));
+  await waitFor(() => expect(mockRpc).toHaveBeenCalledWith('verified_live_check_in', {
+    p_spot_id: 'target', p_latitude: 42.0001, p_longitude: -122, p_message: null,
+  }));
+});
+
+it('does not substitute a different nearby spot when the requested map spot is unavailable', async () => {
+  mockNearby.mockResolvedValue({ data: [mockOther], error: null });
+  const view = await render(<LiveCheckInScreen />);
+  await fireEvent.press(view.getByText('Use my location'));
+  await waitFor(() => expect(view.getByText('That map spot is not nearby. Move closer and try again.')).toBeTruthy());
+  expect(view.queryByText('Other Park')).toBeNull();
+  await fireEvent.press(view.getByText("I'm skating here"));
+  expect(mockRpc).not.toHaveBeenCalled();
+});
+
+it('keeps the general live screen able to choose other nearby spots', async () => {
+  mockRouteId = undefined;
+  mockNearby.mockResolvedValue({ data: [mockOther, mockTarget], error: null });
+  const view = await render(<LiveCheckInScreen />);
+  await fireEvent.press(view.getByText('Use my location'));
+  await waitFor(() => expect(view.getByText('Other Park')).toBeTruthy());
+  await fireEvent.press(view.getByText('Chosen Park'));
+  await fireEvent.press(view.getByText("I'm skating here"));
+  await waitFor(() => expect(mockRpc).toHaveBeenCalledWith('verified_live_check_in', expect.objectContaining({ p_spot_id: 'target' })));
+});
