@@ -1,81 +1,69 @@
 name: Report SkateQuest Full Quality Gate
-
 on:
   workflow_run:
     workflows: ['SkateQuest Full Quality Gate']
     types: [completed]
-
 permissions:
   contents: read
+  actions: read
   issues: write
   statuses: write
-
+concurrency:
+  group: quality-gate-reporter-main
+  cancel-in-progress: false
 jobs:
   report:
     if: ${{ github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Publish quality status and manage issue
+      - name: Publish current quality status and manage issue
         uses: actions/github-script@v9
         with:
           script: |
             const run = context.payload.workflow_run;
-            const ok = run.conclusion === 'success';
-            const owner = context.repo.owner;
-            const repo = context.repo.repo;
-            const title = '[quality-gate] Full SkateQuest quality gate failed';
-
-            await github.rest.repos.createCommitStatus({
-              owner,
-              repo,
-              sha: run.head_sha,
-              state: ok ? 'success' : 'failure',
-              target_url: run.html_url,
-              description: ok
-                ? 'Type, lint, tests, Expo Doctor, and web export passed'
-                : `Full quality gate: ${run.conclusion}`.slice(0, 140),
-              context: 'SkateQuest full quality',
-            });
-
-            const { data: openIssues } = await github.rest.issues.listForRepo({
-              owner,
-              repo,
-              state: 'open',
-              per_page: 100,
-            });
-            const existing = openIssues.find(issue => !issue.pull_request && issue.title === title);
-
-            if (!ok) {
-              const body = [
-                'The full SkateQuest quality gate failed on `main`.',
-                '',
-                `- Commit: \`${run.head_sha}\``,
-                `- Conclusion: **${run.conclusion}**`,
-                `- Workflow run: ${run.html_url}`,
-                '',
-                'This gate runs type-check, lint, Jest, Expo Doctor, web export, and key-route export verification.',
-              ].join('\n');
-              if (existing) {
-                await github.rest.issues.update({ owner, repo, issue_number: existing.number, body });
-              } else {
-                await github.rest.issues.create({ owner, repo, title, body });
-              }
+            const {owner, repo} = context.repo;
+            const {data: branch} = await github.rest.repos.getBranch({owner, repo, branch: 'main'});
+            if (branch.commit.sha !== run.head_sha) {
+              core.notice('Ignoring stale run; main has advanced');
               return;
             }
-
+            const {data: recent} = await github.rest.actions.listWorkflowRuns({
+              owner, repo, workflow_id: run.workflow_id, branch: 'main', event: 'push', per_page: 30
+            });
+            if (recent.workflow_runs.some(r => r.head_sha === run.head_sha &&
+                (r.run_number > run.run_number ||
+                 (r.run_number === run.run_number && r.run_attempt > run.run_attempt)))) {
+              core.notice('Ignoring superseded run');
+              return;
+            }
+            const passed = run.conclusion === 'success';
+            const failed = run.conclusion === 'failure' || run.conclusion === 'timed_out';
+            const description = passed ? 'Type, lint, tests, Expo Doctor, web export passed'
+              : failed ? 'Quality gate failed: ' + run.conclusion
+              : 'Quality gate not verified: ' + run.conclusion;
+            await github.rest.repos.createCommitStatus({
+              owner, repo, sha: run.head_sha, state: passed ? 'success' : failed ? 'failure' : 'error',
+              target_url: run.html_url, description: description.slice(0, 140),
+              context: 'SkateQuest full quality'
+            });
+            const title = '[quality-gate] Full SkateQuest quality gate failed';
+            const open = await github.paginate(github.rest.issues.listForRepo, {owner, repo, state: 'open', per_page: 100});
+            const existing = open.find(issue => !issue.pull_request && issue.title === title);
+            if (!passed) {
+              const body = [
+                failed ? 'The full SkateQuest quality gate failed on main.' : 'The full SkateQuest quality gate was not verified on main. A cancellation or skipped run is not evidence of a code defect.',
+                '', '- Commit: ' + run.head_sha, '- Conclusion: **' + run.conclusion + '**',
+                '- Workflow run: ' + run.html_url, '',
+                failed ? 'Inspect the failed job logs, reproduce the failure, scope the repair, and run the supervised repair assignment only after review.' : 'Inspect cancellation or runner availability and rerun the gate before assigning a code repair.',
+                '', 'Do not close until the current main commit passes the full gate.'
+              ].join('\n');
+              if (existing) await github.rest.issues.update({owner, repo, issue_number: existing.number, body});
+              else await github.rest.issues.create({owner, repo, title, body});
+              return;
+            }
             if (existing) {
-              await github.rest.issues.createComment({
-                owner,
-                repo,
-                issue_number: existing.number,
-                body: `Recovered on commit \`${run.head_sha}\`. Full quality gate passed.`,
-              });
-              await github.rest.issues.update({
-                owner,
-                repo,
-                issue_number: existing.number,
-                state: 'closed',
-                state_reason: 'completed',
-              });
+              await github.rest.issues.createComment({owner, repo, issue_number: existing.number,
+                body: 'Full quality gate passed on current main commit ' + run.head_sha + '. Evidence: ' + run.html_url});
+              await github.rest.issues.update({owner, repo, issue_number: existing.number, state: 'closed', state_reason: 'completed'});
             }

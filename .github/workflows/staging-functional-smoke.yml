@@ -1,0 +1,35 @@
+name: Staging functional smoke
+on:
+  workflow_dispatch:
+    inputs:
+      confirmed:
+        description: Confirm dedicated QA project and fixture account are configured
+        type: boolean
+        required: true
+        default: false
+permissions:
+  contents: read
+jobs:
+  referral:
+    if: ${{ github.ref == 'refs/heads/main' && inputs.confirmed }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22.22.1'
+          cache: npm
+      - run: npm ci
+      - name: Real QA auth and referral read
+        env:
+          QA_PROJECT_REF: ${{ vars.QA_PROJECT_REF }}
+          QA_SUPABASE_URL: ${{ secrets.QA_SUPABASE_URL }}
+          PRODUCTION_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
+          QA_SUPABASE_PUBLIC_KEY: ${{ secrets.QA_SUPABASE_PUBLIC_KEY }}
+          QA_EMAIL: ${{ secrets.QA_EMAIL }}
+          QA_PASSWORD: ${{ secrets.QA_PASSWORD }}
+          QA_REFERRAL_CODE: ${{ secrets.QA_REFERRAL_CODE }}
+        run: node scripts/staging-referral-smoke.cjs
