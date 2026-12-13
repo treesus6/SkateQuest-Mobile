@@ -37,8 +37,11 @@ it('loads the panned area without flying back, and resizes after layout changes'
   const originalObserver = global.ResizeObserver;
   let resized: () => void = () => {};
   const disconnect = jest.fn();
+  const registerMarkerClick = jest.fn();
+  const openWebsite = jest.fn();
   Object.assign(global, {
     window: {
+      open: openWebsite,
       mapboxgl: {
         Map: jest.fn(() => map),
         Marker: jest.fn(() => marker),
@@ -51,7 +54,7 @@ it('loads the panned area without flying back, and resizes after layout changes'
         style: {},
         setAttribute: jest.fn(),
         appendChild: jest.fn(),
-        addEventListener: jest.fn(),
+        addEventListener: registerMarkerClick,
       }),
     },
     ResizeObserver: jest.fn(callback => {
@@ -64,6 +67,13 @@ it('loads the panned area without flying back, and resizes after layout changes'
     await act(async () => {
       tree = TestRenderer.create(<MapScreen />, { createNodeMock: () => ({}) });
     });
+    expect(marker.setHTML).toHaveBeenCalledWith(
+      '<strong>Portal Dimension</strong><br/>Newport, Oregon skatepark — tap the logo to visit.'
+    );
+    const markerClick = registerMarkerClick.mock.calls.find(([event]) => event === 'click')?.[1];
+    expect(markerClick).toBeDefined();
+    markerClick({ stopPropagation: jest.fn() });
+    expect(openWebsite).toHaveBeenCalledWith('https://portaldimension.com', '_blank', 'noopener,noreferrer');
     map.flyTo.mockClear();
     await act(async () => {
       handlers.moveend();

@@ -638,7 +638,7 @@ export default function MapScreen() {
               onLoad={() => portalMarkerRef.current?.refresh?.()}
             />
           </View>
-          <Mapbox.Callout title="Portal Dimension · Newport, Oregon skatepark partner" />
+          <Mapbox.Callout title="Portal Dimension · Newport, Oregon" />
         </Mapbox.PointAnnotation>
 
         {showDirections && userLocation && (selectedSpot || selectedShop) && (
