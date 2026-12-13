@@ -23,8 +23,9 @@ module.exports = {
     platforms: ['ios', 'android', 'web'],
     jsEngine: 'hermes',
     updates: {
-      enabled: true,
-      checkAutomatically: 'ON_LOAD',
+      // QA only: keep the emulator on this exact embedded bundle.
+      enabled: false,
+      checkAutomatically: 'NEVER',
       fallbackToCacheTimeout: 0,
       url: 'https://u.expo.dev/09a104b9-9e22-4ae0-9836-2701e366d8e5',
     },

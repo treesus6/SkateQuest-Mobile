@@ -16,7 +16,7 @@ import {
   RotateCcw,
   TriangleAlert,
 } from 'lucide-react-native';
-import { spotsService } from '../lib/spotsService';
+import { spotsService, type SpotDiscovery } from '../lib/spotsService';
 import { shopsService } from '../lib/shopsService';
 import { savedSpotsService } from '../lib/savedSpotsService';
 import { Logger } from '../lib/logger';
@@ -58,6 +58,30 @@ const CONDITION_LABELS: Record<string, string> = {
   under_construction: '🚧 WIP',
 };
 
+const RADAR_REFRESH_MS = 30_000;
+const RADAR_LIMIT = 12;
+const RADAR_CONDITIONS: Record<string, string> = {
+  dry: 'Dry',
+  wet: 'Wet',
+  crowded: 'Busy',
+  empty: 'Empty',
+  cops: 'Police activity',
+  clear: 'Clear',
+  under_construction: 'Under construction',
+};
+
+type MapCenter = { lat: number; lng: number };
+
+function distanceFromCenterKm(center: MapCenter, spot: SkateSpot) {
+  const rad = Math.PI / 180;
+  const halfLat = (spot.latitude - center.lat) * rad / 2;
+  const halfLng = (spot.longitude - center.lng) * rad / 2;
+  const a =
+    Math.sin(halfLat) ** 2 +
+    Math.cos(center.lat * rad) * Math.cos(spot.latitude * rad) * Math.sin(halfLng) ** 2;
+  return 12_742 * Math.asin(Math.sqrt(Math.min(1, a)));
+}
+
 export default function MapScreen() {
   const navigation = useNavigation<NavigationProp>();
   const { user } = useAuthStore();
@@ -70,6 +94,11 @@ export default function MapScreen() {
   const wasConnectedRef = useRef(isConnected);
   const latestLoadIdRef = useRef(0);
   const [spots, setSpots] = useState<SkateSpot[]>([]);
+  const [spotsCenter, setSpotsCenter] = useState<MapCenter | null>(null);
+  const [radarSnapshot, setRadarSnapshot] = useState<{
+    key: string;
+    rows: Map<string, SpotDiscovery> | null;
+  } | null>(null);
   const [shops, setShops] = useState<Shop[]>([]);
   const [loading, setLoading] = useState(true);
   const [spotsSource, setSpotsSource] = useState<'live' | 'cached' | null>(null);
@@ -227,6 +256,7 @@ export default function MapScreen() {
         if (!isLatest()) return;
         if (cachedSpots) {
           setSpots(cachedSpots.data);
+          setSpotsCenter({ lat, lng });
           setSpotsSource('cached');
           setSpotsLoadError(null);
         } else {
@@ -262,6 +292,7 @@ export default function MapScreen() {
       } else {
         const spotsData = (data || []) as SkateSpot[];
         setSpots(spotsData);
+        setSpotsCenter({ lat, lng });
         setSpotsSource('live');
         setSpotsLoadError(null);
         await PersistentCache.set(cacheKey, spotsData, CACHE_TTL);
@@ -280,6 +311,7 @@ export default function MapScreen() {
       if (!isLatest()) return;
       if (cachedSpots) {
         setSpots(cachedSpots.data);
+        setSpotsCenter({ lat, lng });
         setSpotsSource('cached');
         setSpotsLoadError(null);
         if (cachedShops) setShops(cachedShops.data);
@@ -418,6 +450,60 @@ export default function MapScreen() {
       }),
     [spots, activeFilters]
   );
+
+  const radarSpots = useMemo(
+    () =>
+      spotsCenter
+        ? filteredSpots
+            .map(spot => ({ spot, km: distanceFromCenterKm(spotsCenter, spot) }))
+            .sort((a, b) => a.km - b.km || a.spot.id.localeCompare(b.spot.id))
+            .slice(0, RADAR_LIMIT)
+        : [],
+    [filteredSpots, spotsCenter]
+  );
+  const radarIds = radarSpots.map(({ spot }) => spot.id).join(',');
+  const radarKey = isConnected && spotsSource === 'live' && user?.id && radarIds
+    ? `${user.id}:${radarIds}`
+    : null;
+
+  useFocusEffect(useCallback(() => {
+    if (!radarKey) return;
+    let cancelled = false;
+    let pending = false;
+    const ids = radarIds.split(',');
+    const load = async () => {
+      if (pending) {
+        // A hung request must not keep presenting old information as live.
+        setRadarSnapshot({ key: radarKey, rows: null });
+        return;
+      }
+      pending = true;
+      try {
+        const { data, error } = await spotsService.getDiscovery(ids);
+        if (cancelled) return;
+        if (error) throw error;
+        const rows = new Map<string, SpotDiscovery>();
+        for (const row of (data ?? []) as SpotDiscovery[]) {
+          rows.set(row.spot_id, row);
+        }
+        setRadarSnapshot({ key: radarKey, rows });
+      } catch (error) {
+        if (cancelled) return;
+        Logger.warn('Spot Radar live details unavailable', error);
+        setRadarSnapshot({ key: radarKey, rows: null });
+      } finally {
+        pending = false;
+      }
+    };
+    void load();
+    const timer = setInterval(() => void load(), RADAR_REFRESH_MS);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+      setRadarSnapshot(previous => previous?.key === radarKey ? null : previous);
+    };
+  }, [radarIds, radarKey]));
+  const visibleRadarSnapshot = radarSnapshot?.key === radarKey ? radarSnapshot : null;
 
   const filteredShops = useMemo(
     () =>
@@ -638,7 +724,7 @@ export default function MapScreen() {
               onLoad={() => portalMarkerRef.current?.refresh?.()}
             />
           </View>
-          <Mapbox.Callout title="Portal Dimension · Newport, Oregon skatepark partner" />
+          <Mapbox.Callout title="Portal Dimension · Newport, Oregon" />
         </Mapbox.PointAnnotation>
 
         {showDirections && userLocation && (selectedSpot || selectedShop) && (
@@ -784,39 +870,71 @@ export default function MapScreen() {
         !selectedShop &&
         !showDirections &&
         !mapError &&
-        filteredSpots.length > 0 && (
+        radarSpots.length > 0 && (
           <View className="absolute bottom-[92px] left-0 right-0">
             <Text className="px-5 mb-2 text-xs font-black tracking-widest text-white">
-              NEARBY SPOTS
+              Spot Radar
             </Text>
+            {(!isConnected || spotsSource === 'cached' || !user?.id || visibleRadarSnapshot?.rows === null) && (
+              <Text className="px-5 mb-2 text-xs text-white">
+                {!isConnected
+                  ? 'Live info needs an internet connection'
+                  : spotsSource === 'cached' || visibleRadarSnapshot?.rows === null
+                    ? 'Live conditions and check-ins unavailable'
+                    : 'Sign in to see live conditions and check-ins'}
+              </Text>
+            )}
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={{ paddingHorizontal: 20, gap: 10 }}
             >
-              {filteredSpots.slice(0, 12).map(spot => (
-                <TouchableOpacity
-                  key={spot.id}
-                  className="w-[210px] rounded-2xl border border-[#2A303A] bg-[#10151D] p-4"
-                  onPress={() => {
-                    setSelectedSpot(spot);
-                    cameraRef.current?.setCamera({
-                      centerCoordinate: [spot.longitude, spot.latitude],
-                      zoomLevel: 15,
-                      animationDuration: 700,
-                    });
-                  }}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Open ${spot.name}`}
-                >
-                  <Text className="text-base font-black text-white" numberOfLines={1}>
-                    {spot.name}
-                  </Text>
-                  <Text className="mt-1 text-xs font-bold uppercase text-[#D2673D]">
-                    {(spot.spot_type ?? 'Park').toLowerCase()} · {spot.difficulty || 'Unrated'}
-                  </Text>
-                </TouchableOpacity>
-              ))}
+              {radarSpots.map(({ spot, km }) => {
+                const discovery = visibleRadarSnapshot?.rows?.get(spot.id);
+                const label = discovery?.condition && discovery.reported_at
+                  ? RADAR_CONDITIONS[discovery.condition]
+                  : null;
+                const skaters = discovery?.active_skaters ?? 0;
+                const active = Number.isSafeInteger(skaters) && skaters > 0 ? skaters : 0;
+                const liveLabel = active ? `${active} active ${active === 1 ? 'check-in' : 'check-ins'}` : null;
+                return (
+                  <TouchableOpacity
+                    key={spot.id}
+                    className="w-[210px] rounded-2xl border border-[#2A303A] bg-[#10151D] p-4"
+                    onPress={() => {
+                      setSelectedSpot(spot);
+                      cameraRef.current?.setCamera({
+                        centerCoordinate: [spot.longitude, spot.latitude],
+                        zoomLevel: 15,
+                        animationDuration: 700,
+                      });
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Open ${spot.name}`}
+                    accessibilityHint={[
+                      `${km.toFixed(1)} km from map center`,
+                      label ? `${label} reported` : discovery ? 'No recent report' : null,
+                      liveLabel,
+                    ].filter(Boolean).join(', ')}
+                  >
+                    <Text className="text-base font-black text-white" numberOfLines={1}>
+                      {spot.name}
+                    </Text>
+                    <Text className="mt-1 text-xs font-bold uppercase text-[#D2673D]">
+                      {(spot.spot_type ?? 'Park').toLowerCase()} · {spot.difficulty || 'Unrated'}
+                    </Text>
+                    <Text className="mt-1 text-xs text-gray-300">{km.toFixed(1)} km from map center</Text>
+                    {label ? (
+                      <Text className="mt-1 text-xs font-bold text-gray-200">{label} · reported</Text>
+                    ) : discovery ? (
+                      <Text className="mt-1 text-xs text-gray-300">No recent report</Text>
+                    ) : null}
+                    {liveLabel && (
+                      <Text className="mt-1 text-xs font-bold text-green-300">{liveLabel}</Text>
+                    )}
+                  </TouchableOpacity>
+                );
+              })}
             </ScrollView>
           </View>
         )}
