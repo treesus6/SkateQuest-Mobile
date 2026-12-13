@@ -42,6 +42,67 @@ jobs:
         run: |
           test -c /dev/kvm
           sudo chmod 666 /dev/kvm
+      - name: Prepare emulator health probe
+        run: |
+          cat > /tmp/skatequest-settings-preflight.py <<'PY'
+          import pathlib
+          import re
+          import subprocess
+          import time
+          import xml.etree.ElementTree as ET
+          
+          evidence = pathlib.Path("/tmp/skatequest-retest")
+          evidence.mkdir(exist_ok=True)
+          def adb(*args):
+              return subprocess.run(["adb", *args], capture_output=True, text=True, timeout=25)
+          def run_settings():
+              result = adb("shell", "am", "start", "-W", "-a", "android.settings.SETTINGS")
+              with (evidence / "settings.txt").open("a") as f:
+                  f.write(result.stdout + result.stderr)
+              if result.returncode or not re.search(r"^\s*Status:\s*ok\s*$", result.stdout, re.M):
+                  raise SystemExit("Android Settings did not launch")
+          run_settings()
+          recovered = False
+          deadline = time.monotonic() + 135
+          while time.monotonic() < deadline:
+              activities = adb("shell", "dumpsys", "activity", "activities").stdout
+              windows = adb("shell", "dumpsys", "window").stdout
+              input_state = adb("shell", "dumpsys", "input").stdout
+              focus = [l.strip() for l in (windows + "\n" + activities + "\n" + input_state).splitlines()
+                       if re.search(r"mCurrentFocus\s*=|mFocusedWindow\s*=|FocusedWindow:", l)]
+              (evidence / "settings-focus.txt").write_text("\n".join(focus))
+              adb("shell", "uiautomator", "dump", "/sdcard/skatequest-preflight.xml")
+              raw = adb("shell", "cat", "/sdcard/skatequest-preflight.xml").stdout
+              (evidence / "settings-ui.xml").write_text(raw)
+              try:
+                  nodes = list(ET.fromstring(raw).iter("node"))
+              except ET.ParseError:
+                  time.sleep(3)
+                  continue
+              dialogs = [n for n in nodes if n.get("package") == "android" and n.get("resource-id") == "android:id/aerr_close"]
+              if dialogs:
+                  known_launcher = any("Application Not Responding: com.android.launcher3" in l for l in focus) and any(
+                      (n.get("text") or "").casefold().replace("’", "'") in ("quickstep isn't responding", "launcher3 isn't responding")
+                      and n.get("package") == "android" and n.get("resource-id") == "android:id/alertTitle" for n in nodes)
+                  bounds = [int(n) for n in re.findall(r"\d+", dialogs[0].get("bounds", ""))]
+                  if recovered or not known_launcher or len(bounds) != 4 or bounds[2] <= bounds[0] or bounds[3] <= bounds[1]:
+                      raise SystemExit("Android system dialog blocked Settings preflight")
+                  recovered = True
+                  print("Closed the exact emulator launcher ANR once, before installing SkateQuest", flush=True)
+                  adb("shell", "input", "tap", str((bounds[0]+bounds[2])//2), str((bounds[1]+bounds[3])//2))
+                  time.sleep(2)
+                  run_settings()
+                  continue
+              resumed = re.search(r"(?:topResumedActivity|mResumedActivity).*com\.android\.settings/", activities)
+              settings_ui = any(n.get("package") == "com.android.settings" for n in nodes)
+              if resumed and settings_ui and any("com.android.settings/" in l for l in focus):
+                  print("PASS: Android Settings foreground, resumed, and visible in UI", flush=True)
+                  break
+              time.sleep(3)
+          else:
+              raise SystemExit("Android Settings was never confirmed foregrounded; see evidence")
+          PY
+          python3 -m py_compile /tmp/skatequest-settings-preflight.py
       - name: Check Android is responsive, then test cold launch and relaunch
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -54,8 +115,7 @@ jobs:
           script: |
             mkdir -p /tmp/skatequest-retest
             adb shell getconf PAGE_SIZE | tee /tmp/skatequest-retest/page-size.txt
-            timeout 45s adb shell am start -W -a android.settings.SETTINGS > /tmp/skatequest-retest/settings.txt
-            timeout 150s bash -c 'until adb shell dumpsys window windows | grep -m1 "mCurrentFocus=" | tee /tmp/skatequest-retest/health-focus.txt | grep -q "com.android.settings/"; do sleep 3; done'
+            python3 /tmp/skatequest-settings-preflight.py
             SMOKE_EVIDENCE_DIR=/tmp/skatequest-retest bash scripts/android-smoke.sh
       - name: Keep retest evidence
         uses: actions/upload-artifact@v7
