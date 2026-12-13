@@ -916,6 +916,14 @@ export default function MapScreen() {
                 View Details
               </Text>
             </TouchableOpacity>
+            <TouchableOpacity
+              className="flex-1 bg-[#111827] p-3 rounded-lg items-center"
+              onPress={() => navigation.navigate('LiveCheckIn', { spotId: selectedSpot.id })}
+              accessibilityRole="button"
+              accessibilityLabel={`Check in at ${selectedSpot.name}`}
+            >
+              <Text className="text-white font-semibold text-sm">Check In</Text>
+            </TouchableOpacity>
           </View>
         </View>
       )}

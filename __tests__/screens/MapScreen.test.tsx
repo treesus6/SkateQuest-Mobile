@@ -9,6 +9,7 @@ import { shopsService } from '../../lib/shopsService';
 import { savedSpotsService } from '../../lib/savedSpotsService';
 import { PersistentCache } from '../../lib/persistentCache';
 
+const mockNavigate = jest.fn();
 let mockIsConnected = true;
 let mockMapFocused = true;
 
@@ -47,7 +48,7 @@ jest.mock('../../lib/mapboxSetup', () => ({
 }));
 jest.mock('../../lib/analytics', () => ({ SkateEvents: { mapOpened: jest.fn() } }));
 jest.mock('../../lib/useNavigation', () => ({
-  useNavigation: () => ({ navigate: jest.fn() }),
+  useNavigation: () => ({ navigate: mockNavigate }),
 }));
 jest.mock('../../stores/useAuthStore', () => ({
   useAuthStore: () => ({ user: { id: 'skater-a' } }),
@@ -206,4 +207,14 @@ it('does not replace focused results if an earlier request completes last', asyn
 
   await act(async () => finishInitialRequest({ data: [], error: null }));
   expect(view.getByLabelText('Open Library Ledges')).toBeTruthy();
+});
+
+
+it('opens the verified live check-in flow for the exact selected map spot', async () => {
+  getNearby.mockResolvedValue({ data: [spot], error: null });
+  const view = await render(<MapScreen />);
+  await waitFor(() => expect(view.getByLabelText('Open Library Ledges')).toBeTruthy());
+  await fireEvent.press(view.getByLabelText('Open Library Ledges'));
+  await fireEvent.press(view.getByRole('button', { name: 'Check in at Library Ledges' }));
+  expect(mockNavigate).toHaveBeenCalledWith('LiveCheckIn', { spotId: 'spot-1' });
 });
