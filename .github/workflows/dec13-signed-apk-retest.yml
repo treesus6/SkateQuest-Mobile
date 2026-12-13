@@ -29,7 +29,13 @@ jobs:
           unzip -p /tmp/skatequest-signed.zip skatequest.apk > /tmp/skatequest.apk
           tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
           "$tools/apksigner" verify --verbose --print-certs /tmp/skatequest.apk > /tmp/skatequest-signature.txt
-          grep -Fix 'Signer #1 certificate SHA-256 digest: 2fc959ad2a2940ba8b831b3b5250adcf45fb8148f9c83c50c3f84baa3c8a3a0b' /tmp/skatequest-signature.txt
+          actual="$(sed -n 's/^.*certificate SHA-256 digest: //p' /tmp/skatequest-signature.txt | head -n 1 | tr -d ':\r' | tr '[:upper:]' '[:lower:]')"
+          if [[ "$actual" != '2fc959ad2a2940ba8b831b3b5250adcf45fb8148f9c83c50c3f84baa3c8a3a0b' ]]; then
+            cat /tmp/skatequest-signature.txt
+            echo "::error::Signed APK fingerprint differs from the established upload signer"
+            exit 1
+          fi
+          echo "Verified upload signer"
           "$tools/aapt" dump badging /tmp/skatequest.apk > /tmp/skatequest-badging.txt
           grep -F "package: name='com.treesus6.skatequest'" /tmp/skatequest-badging.txt
       - name: Prepare isolated emulator runner
