@@ -57,7 +57,7 @@ jest.mock('../../stores/useNetworkStore', () => ({
     selector({ isConnected: mockIsConnected }),
 }));
 jest.mock('../../lib/spotsService', () => ({
-  spotsService: { getNearby: jest.fn(), getById: jest.fn() },
+  spotsService: { getNearby: jest.fn(), getById: jest.fn(), getDiscovery: jest.fn() },
 }));
 jest.mock('../../lib/shopsService', () => ({
   shopsService: { getNearby: jest.fn() },
@@ -75,6 +75,7 @@ jest.mock('../../components/MapDirections', () => () => null);
 
 const getNearby = spotsService.getNearby as jest.Mock;
 const getById = spotsService.getById as jest.Mock;
+const getDiscovery = (spotsService as unknown as { getDiscovery: jest.Mock }).getDiscovery;
 const shopsGetNearby = shopsService.getNearby as jest.Mock;
 const reconcileSavedSpots = savedSpotsService.reconcileSavedSpots as jest.Mock;
 const saveSpot = savedSpotsService.saveSpot as jest.Mock;
@@ -107,6 +108,7 @@ beforeEach(async () => {
     timestamp: Date.now(),
   });
   getNearby.mockResolvedValue({ data: [], error: null });
+  getDiscovery.mockResolvedValue({ data: [], error: null });
   getById.mockResolvedValue({ data: null, error: null });
   shopsGetNearby.mockResolvedValue({ data: [], error: null });
   reconcileSavedSpots.mockResolvedValue({ data: [], pendingLocalIds: [], error: null });
@@ -206,4 +208,46 @@ it('does not replace focused results if an earlier request completes last', asyn
 
   await act(async () => finishInitialRequest({ data: [], error: null }));
   expect(view.getByLabelText('Open Library Ledges')).toBeTruthy();
+});
+
+
+it('ranks Radar cards by the loaded map center and shows server-reported spot conditions and active counts', async () => {
+  const fartherSpot = { ...spot, id: 'spot-2', name: 'River Park', latitude: 34.0722 };
+  getNearby.mockResolvedValue({ data: [fartherSpot, spot], error: null });
+  getDiscovery.mockResolvedValue({
+    data: [
+      { spot_id: 'spot-1', active_skaters: 2, condition: 'wet', reported_at: new Date().toISOString() },
+      { spot_id: 'spot-2', active_skaters: 0, condition: null, reported_at: null },
+      { spot_id: 'other-spot', active_skaters: 8, condition: 'dry', reported_at: new Date().toISOString() },
+    ],
+    error: null,
+  });
+  const view = await render(<MapScreen />);
+  await waitFor(() => expect(view.getByText('Spot Radar')).toBeTruthy());
+  await waitFor(() => expect(view.getByText('2 active check-ins')).toBeTruthy());
+  expect(getDiscovery).toHaveBeenCalledWith(['spot-1', 'spot-2']);
+  expect(view.getAllByRole('button', { name: /^Open (Library Ledges|River Park)$/ }).map(x => x.props.accessibilityLabel))
+    .toEqual(['Open Library Ledges', 'Open River Park']);
+  expect(view.getByText('2.2 km from map center')).toBeTruthy();
+  expect(view.getByText('Wet · reported')).toBeTruthy();
+  expect(view.queryByText('8 active check-ins')).toBeNull();
+});
+
+it('keeps the Radar spots usable when live information cannot load', async () => {
+  getNearby.mockResolvedValue({ data: [spot], error: null });
+  getDiscovery.mockResolvedValue({ data: null, error: { message: 'unavailable' } });
+  const view = await render(<MapScreen />);
+  await waitFor(() => expect(view.getByText('Live conditions and check-ins unavailable')).toBeTruthy());
+  expect(view.getByRole('button', { name: 'Open Library Ledges' })).toBeTruthy();
+  expect(view.queryByText('No recent report')).toBeNull();
+  expect(view.queryByText(/active check-ins/)).toBeNull();
+});
+
+it('does not look up live Radar data for saved offline spots', async () => {
+  mockIsConnected = false;
+  await PersistentCache.set('spots_nearby_34.05_-118.24', [spot], 60 * 60 * 1000);
+  const view = await render(<MapScreen />);
+  await waitFor(() => expect(view.getByText('Spot Radar')).toBeTruthy());
+  expect(view.getByText('Live info needs an internet connection')).toBeTruthy();
+  expect(getDiscovery).not.toHaveBeenCalled();
 });
