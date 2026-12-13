@@ -253,7 +253,7 @@ export default function MapScreen() {
       .setLngLat(PORTAL_DIMENSION_COORDINATES)
       .setPopup(
         new mapbox.Popup({ offset: 20 }).setHTML(
-          '<strong>Portal Dimension</strong><br/>Newport, Oregon skatepark partner — tap the logo to visit.'
+          '<strong>Portal Dimension</strong><br/>Newport, Oregon skatepark — tap the logo to visit.'
         )
       )
       .addTo(map);
