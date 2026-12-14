@@ -99,6 +99,8 @@ jobs:
 
       - name: Android emulator startup smoke
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          SMOKE_EVIDENCE_DIR: ${{ runner.temp }}/skatequest-smoke
         with:
           api-level: 35
           target: google_apis
@@ -113,10 +115,6 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: skatequest-android-emulator-evidence
-          path: |
-            /tmp/skatequest-logcat.txt
-            /tmp/skatequest-startup.png
-            /tmp/activities.txt
-            /tmp/skatequest.pid
+          path: ${{ runner.temp }}/skatequest-smoke
           if-no-files-found: warn
           retention-days: 7

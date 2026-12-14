@@ -23,6 +23,9 @@ jobs:
        github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      gemini_review: ${{ steps.evidence.outputs.gemini }}
+      codex_review: ${{ steps.evidence.outputs.codex }}
 
     steps:
       - name: Check out repository
@@ -30,6 +33,12 @@ jobs:
         with:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Clear handoff outputs from the checkout
+        shell: bash
+        run: |
+          mkdir -p .ai-review
+          rm -f .ai-review/gemini.md .ai-review/codex.md
 
       - name: Detect configured AI keys
         id: keys
@@ -69,16 +78,20 @@ jobs:
             Do not modify repository files, merge, publish, or expose secrets. Distinguish confirmed defects from hypotheses. Return a concise Markdown handoff using the headings from AI_HANDOFF.md and end with one Gemini verdict from GEMINI.md.
 
       - name: Save Gemini handoff for Codex
-        if: always() && steps.gemini.outcome == 'success'
+        if: always() && steps.gemini.outcome == 'success' && steps.gemini.outputs.summary != ''
         shell: bash
         env:
           GEMINI_REVIEW: ${{ steps.gemini.outputs.summary }}
         run: |
           mkdir -p .ai-review
-          printf '%s\n' "$GEMINI_REVIEW" > .ai-review/gemini.md
+          if [[ "$GEMINI_REVIEW" =~ [^[:space:]] ]]; then
+            printf '%s\n' "$GEMINI_REVIEW" > .ai-review/gemini.md
+          else
+            echo 'Gemini returned no review output. Perform an independent review.' > .ai-review/gemini.md
+          fi
 
       - name: Create Gemini fallback handoff
-        if: always() && steps.gemini.outcome != 'success'
+        if: always() && (steps.gemini.outcome != 'success' || steps.gemini.outputs.summary == '')
         shell: bash
         run: |
           mkdir -p .ai-review
@@ -104,8 +117,28 @@ jobs:
 
             Return Markdown with: Goal, Gemini findings verified, Gemini findings rejected/uncertain, Additional findings, Verification needed, Remaining blockers, Next smallest action, and final verdict.
 
+      - name: Check actual review output
+        id: evidence
+        if: always()
+        shell: bash
+        env:
+          GEMINI_OUTCOME: ${{ steps.gemini.outcome }}
+          GEMINI_REVIEW: ${{ steps.gemini.outputs.summary }}
+          CODEX_OUTCOME: ${{ steps.codex.outcome }}
+        run: |
+          gemini=false
+          codex=false
+          if [[ "$GEMINI_OUTCOME" == success && "$GEMINI_REVIEW" =~ [^[:space:]] ]]; then
+            gemini=true
+          fi
+          if [[ "$CODEX_OUTCOME" == success ]] && grep -q '[^[:space:]]' .ai-review/codex.md 2>/dev/null; then
+            codex=true
+          fi
+          printf 'gemini=%s\ncodex=%s\n' "$gemini" "$codex" >> "$GITHUB_OUTPUT"
+          printf '### AI review evidence\nGemini output: %s; Codex output: %s.\n' "$gemini" "$codex" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Create Codex fallback handoff
-        if: always() && steps.codex.outcome != 'success'
+        if: always() && steps.evidence.outputs.codex != 'true'
         shell: bash
         run: |
           mkdir -p .ai-review
@@ -123,6 +156,8 @@ jobs:
           OPENAI_CONFIGURED: ${{ steps.keys.outputs.openai }}
           GEMINI_OUTCOME: ${{ steps.gemini.outcome }}
           CODEX_OUTCOME: ${{ steps.codex.outcome }}
+          GEMINI_REVIEW_PRESENT: ${{ steps.evidence.outputs.gemini }}
+          CODEX_REVIEW_PRESENT: ${{ steps.evidence.outputs.codex }}
         run: |
           mkdir -p .ai-review
           {
@@ -131,9 +166,14 @@ jobs:
             echo
             echo "Keys configured: Gemini=${GEMINI_CONFIGURED:-false}, OpenAI=${OPENAI_CONFIGURED:-false}."
             echo "Run outcomes: Gemini=${GEMINI_OUTCOME:-not-run}, Codex=${CODEX_OUTCOME:-not-run}."
+            echo "Nonempty review output: Gemini=${GEMINI_REVIEW_PRESENT:-false}, Codex=${CODEX_REVIEW_PRESENT:-false}."
             echo
             echo '### Gemini reviewer'
-            cat .ai-review/gemini.md 2>/dev/null || echo 'Gemini review unavailable.'
+            if [[ "$GEMINI_REVIEW_PRESENT" == true ]]; then
+              cat .ai-review/gemini.md
+            else
+              echo 'Gemini review unavailable.'
+            fi
             echo
             echo '### Codex implementation/release review'
             cat .ai-review/codex.md 2>/dev/null || echo 'Codex review unavailable.'
@@ -156,3 +196,26 @@ jobs:
           else
             gh pr comment "$PR_NUMBER" --body-file .ai-review/comment.md
           fi
+
+  review-output:
+    name: AI review output available
+    needs: pair-review
+    if: >-
+      ${{ !cancelled() && github.event_name == 'pull_request' &&
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Require nonempty reviewer output
+        shell: bash
+        env:
+          GEMINI_REVIEW_PRESENT: ${{ needs.pair-review.outputs.gemini_review }}
+          CODEX_REVIEW_PRESENT: ${{ needs.pair-review.outputs.codex_review }}
+        run: |
+          if [[ "$GEMINI_REVIEW_PRESENT" != true || "$CODEX_REVIEW_PRESENT" != true ]]; then
+            echo "::error::AI pair review incomplete. For provider status, see the handoff comment; use independent review if needed."
+            exit 1
+          fi
+          echo "Both providers returned output. This verifies delivery, not approval."
