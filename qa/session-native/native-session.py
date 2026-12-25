@@ -70,7 +70,7 @@ def select_node(nodes,label,kind):
                 return n
         if kind=='action' and n.get('package')==PACKAGE and n.get('clickable')=='true' and n.get('enabled')=='true' and expected in labels:
             return n
-        if kind=='dialog' and n.get('package') in ('android',PACKAGE) and n.get('clickable')=='true' and n.get('enabled')=='true' and (expected in labels or n.get('resource-id')=='android:id/button1'):
+        if kind=='dialog' and n.get('package') in ('android',PACKAGE) and n.get('clickable')=='true' and n.get('enabled')=='true' and expected in labels:
             return n
         if kind=='visible' and expected in labels:
             return n
@@ -251,19 +251,24 @@ def login():
     wait('HOME',kind='action',attempts=20)
     snap('signed-in-home')
 
-def open_spot():
+def open_spot(restoring=False):
     launch_foreground('spot-detail?spotId='+SPOT)
     wait('Synthetic QA Skate Spot',attempts=20)
     tap('LOG A SKATE HERE',scroll=True,attempts=15)
+    # During recovery Android exposes only the modal tree, not the screen below.
+    if restoring:
+        wait('Resume your session?',attempts=20)
+        snap('resume-session-dialog')
+        tap('Resume',kind='dialog',attempts=5)
+        wait('SERVER LINKED',attempts=20)
+        try: tap('Dismiss beta notice',kind='action',attempts=2)
+        except AssertionError: pass
     wait('Active Session',attempts=20)
-    snap('spot-session-entry')
+    snap('spot-session-entry-restored' if restoring else 'spot-session-entry')
 
 def restart_to_spot():
     adb('shell','am','force-stop',PACKAGE)
-    open_spot()
-    wait('Resume your session?',attempts=15)
-    tap('Resume',attempts=5)
-    wait('SERVER LINKED',attempts=10)
+    open_spot(restoring=True)
 
 def main():
     assert_boot_ready()
