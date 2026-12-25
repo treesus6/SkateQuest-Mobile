@@ -1,0 +1,32 @@
+# Optional manual runner if parent elects to add private fixture to repo.
+# Keep all scripts under scripts/challenge-proof-local/ in the checkout.
+name: Challenge proof (disposable local Supabase smoke)
+on:
+  push:
+    branches: [qa/challenge-actual-local-supabase-20261225]
+    paths: ['.github/workflows/qa-challenge-local-supabase.yml', 'scripts/challenge-proof-local/**']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.22.1'
+          cache: npm
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.79.0
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Install test tools if runner lacks them
+        shell: bash
+        run: |
+          command -v psql && command -v ffmpeg || {
+            sudo apt-get update -qq
+            sudo apt-get install -y postgresql-client ffmpeg
+          }
+      - name: Run real local backend smoke
+        run: CHECKOUT="$PWD" bash scripts/challenge-proof-local/run-local.sh
