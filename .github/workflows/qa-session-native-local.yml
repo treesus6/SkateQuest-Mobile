@@ -1,0 +1,137 @@
+name: Real local Supabase signed-in Android session smoke (QA only)
+on:
+  push:
+    branches: [qa/session-native-real-local-20261225]
+    paths: ['.github/workflows/qa-session-native-local.yml', 'qa/session-native/**']
+permissions:
+  contents: read
+jobs:
+  native-session:
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    env:
+      CI: '1'
+      EXPO_PUBLIC_ENV: staging
+      EXPO_PUBLIC_SENTRY_DSN: ''
+      EXPO_PUBLIC_POSTHOG_API_KEY: ''
+      EXPO_PUBLIC_POSTHOG_KEY: ''
+      EXPO_PUBLIC_MAPBOX_ACCESS_TOKEN: ${{ secrets.EXPO_PUBLIC_MAPBOX_ACCESS_TOKEN }}
+      EXPO_PUBLIC_MAPBOX_ACCESS_TOKEN_PREVIEW: ${{ secrets.EXPO_PUBLIC_MAPBOX_ACCESS_TOKEN }}
+      MAPBOX_DOWNLOADS_TOKEN: ${{ secrets.MAPBOX_DOWNLOADS_TOKEN }}
+      RNMAPBOX_MAPS_DOWNLOAD_TOKEN: ${{ secrets.MAPBOX_DOWNLOADS_TOKEN }}
+      GRADLE_USER_HOME: /tmp/skq-session-native-gradle
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22.22.1'
+          cache: npm
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: '2.79.0'
+      - name: Install dependencies and build tools
+        run: |
+          npm ci
+          npm install --global eas-cli
+          mkdir -p "$GRADLE_USER_HOME"
+          cat > "$GRADLE_USER_HOME/gradle.properties" <<'PROPS'
+          org.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1536m -Dfile.encoding=UTF-8
+          org.gradle.workers.max=2
+          kotlin.compiler.execution.strategy=in-process
+          PROPS
+      - name: Start fresh unlinked local database with actual session functions
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          echo "SQ_QA_WORK=$work" >> "$GITHUB_ENV"
+          supabase init --workdir "$work"
+          sed -i -E 's/^major_version = [0-9]+/major_version = 17/' "$work/supabase/config.toml"
+          grep -Fx 'major_version = 17' "$work/supabase/config.toml"
+          supabase start --workdir "$work"
+          umask 077
+          supabase status --workdir "$work" -o env > "$work/local.env"
+          source "$work/local.env"
+          case "$DB_URL" in postgres*://*@127.0.0.1:54322/*|postgres*://*@localhost:54322/*) ;; *) exit 1;; esac
+          case "$API_URL" in http://127.0.0.1:54321|http://localhost:54321) ;; *) exit 1;; esac
+          for filename in baseline-schema.sql baseline-functions.sql live-trigger-functions.sql baseline-triggers.sql baseline-grants.sql; do
+            psql -X -q -v ON_ERROR_STOP=1 "$DB_URL" -f "qa/session-local/$filename"
+          done
+          psql -X -q -v ON_ERROR_STOP=1 "$DB_URL" -f supabase/migrations/20261225001906_verified_session_achievement_awards.sql
+          psql -X -q -v ON_ERROR_STOP=1 "$DB_URL" -f qa/session-native/spot-fixture.sql
+          psql -X -q -v ON_ERROR_STOP=1 "$DB_URL" -c "notify pgrst, 'reload schema';"
+          set -a
+          source "$work/local.env"
+          set +a
+          for n in $(seq 1 12); do
+            if curl -fsS "$API_URL/rest/v1/profiles?select=id&limit=1" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $SERVICE_ROLE_KEY" >/dev/null; then break; fi
+            sleep 2
+          done
+          QA_USER_FILE="$work/qa-user.json" node qa/session-native/seed-user.mjs
+          # Only public local anonymous key can reach the APK, never service-role or DB credentials.
+          echo "EXPO_PUBLIC_SUPABASE_URL=http://10.0.2.2:54321" >> "$GITHUB_ENV"
+          echo "EXPO_PUBLIC_SUPABASE_ANON_KEY=$ANON_KEY" >> "$GITHUB_ENV"
+      - name: Configure only this QA checkout for emulator-local access
+        run: |
+          node <<'NODE'
+          const fs=require('node:fs');
+          const p='app.config.js', text=fs.readFileSync(p,'utf8');
+          for(const marker of ["      enabled: true,", "      'expo-build-properties',", "process.env.EXPO_PUBLIC_SENTRY_DSN ?? ''","process.env.EXPO_PUBLIC_POSTHOG_KEY ?? ''"])
+            if(!text.includes(marker)) throw Error('config changed; refusing QA-only build');
+          fs.writeFileSync(p,text.replace('      enabled: true,','      enabled: false,').replace("      'expo-build-properties',","      ['expo-build-properties', { android: { usesCleartextTraffic: true } }],").replace("process.env.EXPO_PUBLIC_SENTRY_DSN ?? ''","''").replace("process.env.EXPO_PUBLIC_POSTHOG_KEY ?? ''","''"));
+          NODE
+      - name: Build signed QA APK with existing frozen credentials
+        shell: bash
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$EXPO_TOKEN"
+          eas build --platform android --profile preview --local --non-interactive --freeze-credentials --output=/tmp/skq-session-native.apk
+          unzip -t /tmp/skq-session-native.apk >/dev/null
+          unzip -p /tmp/skq-session-native.apk assets/app.config | node -e '
+          const cfg=JSON.parse(require("node:fs").readFileSync(0,"utf8"));
+          if(cfg.extra?.supabaseUrl!=="http://10.0.2.2:54321" || cfg.extra?.supabaseAnonKey!==process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || cfg.updates?.enabled!==false || cfg.extra?.sentryDsn || cfg.extra?.posthogKey) throw Error("QA isolation not proven: refusing native test");
+          console.log("Packaged backend is local Supabase; OTA and telemetry disabled");
+          '
+      - name: Check APK signer and package
+        run: |
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          "$tools/apksigner" verify --verbose --print-certs /tmp/skq-session-native.apk | grep -i '2fc959ad2a2940ba8b831b3b5250adcf45fb8148f9c83c50c3f84baa3c8a3a0b'
+          "$tools/aapt" dump badging /tmp/skq-session-native.apk | grep -F "package: name='com.treesus6.skatequest'"
+      - name: Enable KVM
+        run: test -e /dev/kvm && sudo chmod 666 /dev/kvm
+      - name: Run actual signed-in Android session flow
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: default
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 3072M
+          heap-size: 384M
+          script: |
+            set -a
+            source "$SQ_QA_WORK/local.env"
+            set +a
+            export QA_USER_FILE="$SQ_QA_WORK/qa-user.json"
+            python3 qa/session-native/native-session.py
+      - name: Upload QA-only evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: skatequest-native-session-local-evidence
+          path: /tmp/skq-session-native-evidence/
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Stop disposable local Supabase
+        if: always()
+        run: |
+          if [ -n "${SQ_QA_WORK:-}" ] && [ -d "$SQ_QA_WORK" ]; then
+            supabase stop --workdir "$SQ_QA_WORK" --no-backup || true
+          fi
