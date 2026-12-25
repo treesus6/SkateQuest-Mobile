@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
   push:
     branches:
-      - main
+      - qa/session-achievements-media-preview-20261225
     paths:
       # Rebuild the actual Android source, not only edits to this workflow.
       - '.github/workflows/eas-local-preview-apk.yml'
