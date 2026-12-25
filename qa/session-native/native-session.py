@@ -305,18 +305,18 @@ def main():
     assert completed['started_timezone'], 'Native start did not capture local timezone'
     badges=json.loads(sql(f"select coalesce(json_agg(a.name order by a.name),'[]') from user_achievements ua join achievements a on a.id=ua.achievement_id where ua.user_id='{user}'"))
     names={'First Session','Marathon Skater','Rookie'}
-    assert names<=set(badges),badges
+    assert names==set(badges),badges  # One real day must not unlock seven-day On Fire.
     xp=sql(f"select xp from profiles where id='{user}'")
     assert int(xp)==420
     assert sql(f"select count(*) from xp_reward_ledger where user_id='{user}' and applied_at is not null")=='4'
     snap('session-complete-real-db')
     tap('Done',attempts=10)
     launch_foreground('achievements')
-    wait('75%',attempts=15)
+    wait('60%',attempts=15)
     snap('earned-achievements-ui')
     adb('shell','am','force-stop',PACKAGE)
     launch_foreground('achievements')
-    wait('75%',attempts=15)
+    wait('60%',attempts=15)
     snap('earned-achievements-restart')
     # Fresh app state, same synthetic account; proves fresh-login persistence, not second physical device.
     adb('shell','am','force-stop',PACKAGE)
@@ -324,7 +324,7 @@ def main():
     launch_foreground(None)
     login()
     launch_foreground('achievements')
-    wait('75%',attempts=15)
+    wait('60%',attempts=15)
     snap('earned-achievements-fresh-login')
     print('PASS native UI login, spot Log a Skate Here, real start/trick/pause/resume, restart recovery, four-hour session finish, badges on trophy wall, persisted fresh-login',flush=True)
 
