@@ -56,7 +56,8 @@ begin
   loop
     v_metric := null;
     case a.requirement_type
-      when 'streak_days' then select coalesce(current_streak,0) into v_metric from public.profiles where id=p_user_id;
+      -- Same server-verified streak used by the Home/profile UI; never trust a stale cache.
+      when 'streak_days' then v_metric := coalesce((public.get_verified_activity_streak()->>'current_streak')::integer,0);
       when 'tricks_landed' then select coalesce(tricks_landed,0) into v_metric from public.profiles where id=p_user_id;
       when 'park_visits' then select coalesce(parks_visited,0) into v_metric from public.profiles where id=p_user_id;
       when 'session_count', 'sessions_completed' then

@@ -35,6 +35,10 @@ create policy "Users can update their own achievements" on user_achievements for
 create table activity_feed(user_id uuid,activity_type text,title text,description text,xp_earned int);
 create table xp_reward_ledger(id uuid primary key default gen_random_uuid(), user_id uuid references profiles(id),reward_key text,source text,xp_amount int check(xp_amount between 1 and 500),created_at timestamptz default now(),applied_at timestamptz,unique(user_id,reward_key));
 create table spot_claims(user_id uuid, spot_id uuid, expires_at timestamptz);
+create table challenge_submissions(user_id uuid,status text,approved_at timestamptz);
+create table bounty_submissions(user_id uuid,status text,approved_at timestamptz);
+create table spot_claim_submissions(user_id uuid,status text,reviewed_at timestamptz);
+create table bingo_cell_submissions(user_id uuid,status text,reviewed_at timestamptz);
 create table clip_votes(user_id uuid);
 create table crew_members(user_id uuid,crew_id uuid);
 create table crews(id uuid primary key,created_by uuid);
@@ -51,6 +55,7 @@ await db.exec(fn('20261117130000_reconcile_start_session_live.sql','start_skate_
 await db.exec(fn('20261117125752_20261117070000_live_session_pause_resume_tricks.sql','finish_skate_activity_session'));
 await db.exec(fn('20260819053444_require_ledger_for_all_xp_increases.sql','increment_user_xp'));
 await db.exec(fn('20260808193700_runtime_backend_repair.sql','check_and_unlock_achievements'));
+await db.exec(fn('20260818161500_verified_activity_streaks.sql','get_verified_activity_streak'));
 const migration = readdirSync(dir).find(x => x.endsWith('_verified_session_achievement_awards.sql'));
 if (!process.env.BASELINE) await db.exec(read(migration));
 const result = async (sql, params=[]) => (await db.query(sql,params)).rows;
@@ -149,6 +154,31 @@ await test('regular unlocks at ten real completed sessions',async()=>{
 await test('direct self-award is denied',async()=>{
   await db.exec('set local role authenticated');
   await assert.rejects(()=>db.exec(`insert into user_achievements(user_id,achievement_id,unlocked_at) values ('${u}',gen_random_uuid(),now())`),/permission denied|row-level security/);
+});
+await test('stale profile streak and other-user activity cannot award a streak badge',async()=>{
+  await result('update profiles set current_streak=7 where id=$1',[u]);
+  await result(`insert into xp_reward_ledger(user_id,reward_key,source,xp_amount,created_at,applied_at)
+    select $1,'test-other-streak:'||d,'verified_fixture',1,current_date-d+time '12:00',now()
+    from generate_series(0,6) d`,[other]);
+  await result(`insert into challenge_submissions(user_id,status,approved_at)
+    select $1,'PENDING',current_date-d+time '12:00' from generate_series(0,6) d`,[u]);
+  assert.equal((await result('select get_verified_activity_streak() as s'))[0].s.current_streak,0);
+  assert.deepEqual((await result('select check_and_unlock_achievements($1) as rows',[u]))[0].rows,[]);
+  assert.deepEqual(await badges(),[]);
+});
+await test('verified own seven-day streak awards badge even when legacy profile is zero; retry is idempotent',async()=>{
+  await result(`insert into xp_reward_ledger(user_id,reward_key,source,xp_amount,created_at,applied_at)
+    select $1,'test-streak:'||d,'verified_fixture',1,current_date-d+time '12:00',now()
+    from generate_series(1,6) d`,[u]);
+  await result(`insert into bounty_submissions(user_id,status,approved_at) values($1,'APPROVED',now())`,[u]);
+  const [p]=await result('select current_streak,xp from profiles where id=$1',[u]);
+  assert.equal(p.current_streak,0);
+  assert.equal((await result('select get_verified_activity_streak() as s'))[0].s.current_streak,7);
+  const [award]=await result('select check_and_unlock_achievements($1) as rows',[u]);
+  assert.deepEqual(award.rows.map(a=>a.name),['On Fire']);
+  assert.deepEqual(await badges(),['On Fire']);
+  assert.deepEqual((await result('select check_and_unlock_achievements($1) as rows',[u]))[0].rows,[]);
+  assert.equal((await result('select xp from profiles where id=$1',[u]))[0].xp,p.xp);
 });
 console.log(`${passed} behavioral tests passed`);
 await db.close();

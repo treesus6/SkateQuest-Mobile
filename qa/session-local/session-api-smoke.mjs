@@ -67,3 +67,23 @@ await request('/rest/v1/user_achievements',sameAccount,anon,{method:'POST',body:
 const old=await call('start_skate_activity_session',{p_spot_id:null,p_spot_name:'Synthetic legacy spot'},other.token);
 assert.ok(old.session_id);
 console.log('PASS API history, same-account re-login read-back, 4-hour award + XP ledger, retry, self-award denial and installed-client start compatibility');
+
+// Admin creates a stale profile cache and real synthetic historical activity only in local QA.
+await admin('/rest/v1/profiles?id=eq.'+other.id,{method:'PATCH',body:{current_streak:7}});
+const otherCanonical=await call('get_verified_activity_streak',{},other.token);
+assert.equal(otherCanonical.current_streak,0);
+assert.deepEqual(await call('check_and_unlock_achievements',{p_user_id:other.id},other.token),[]);
+const dates=Array.from({length:6},(_,i)=>{
+ const date=new Date(); date.setUTCDate(date.getUTCDate()-i-1); date.setUTCHours(12,0,0,0);return date.toISOString();
+});
+await admin('/rest/v1/xp_reward_ledger',{method:'POST',body:dates.map((created_at,i)=>({
+ user_id:me.id,reward_key:'verified-fixture-streak:'+i,source:'verified_fixture',xp_amount:1,created_at,applied_at:created_at
+}))});
+assert.equal((await call('get_verified_activity_streak',{},sameAccount)).current_streak,7);
+assert.equal((await get('profiles?select=current_streak&id=eq.'+me.id,sameAccount))[0].current_streak,0);
+const streakAwards=await call('check_and_unlock_achievements',{p_user_id:me.id},sameAccount);
+assert.deepEqual(streakAwards.map(a=>a.name),['On Fire']);
+assert.deepEqual(await call('check_and_unlock_achievements',{p_user_id:me.id},sameAccount),[]);
+assert.equal((await get('profiles?select=xp&id=eq.'+me.id,sameAccount))[0].xp,420);
+assert.equal((await call('get_verified_activity_streak',{},other.token)).current_streak,0);
+console.log('PASS real Auth: correct own verified streak, no stale-cache award, intact session XP and idempotent badge');
