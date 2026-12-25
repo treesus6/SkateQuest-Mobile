@@ -115,12 +115,7 @@ jobs:
           profile: pixel_6
           ram-size: 3072M
           heap-size: 384M
-          script: |
-            set -a
-            source "$SQ_QA_WORK/local.env"
-            set +a
-            export QA_USER_FILE="$SQ_QA_WORK/qa-user.json"
-            python3 qa/session-native/native-session.py
+          script: bash -c 'set -a; source "$SQ_QA_WORK/local.env"; set +a; export QA_USER_FILE="$SQ_QA_WORK/qa-user.json"; python3 qa/session-native/native-session.py'
       - name: Upload QA-only evidence
         if: always()
         uses: actions/upload-artifact@v7
