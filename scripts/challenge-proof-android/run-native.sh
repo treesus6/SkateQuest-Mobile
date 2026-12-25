@@ -11,4 +11,5 @@ mkdir -p "$EVIDENCE_DIR"
 cp /tmp/skq-proof-apk.sha256 /tmp/skq-proof-signer.txt /tmp/skq-proof-android-manifest.txt "$EVIDENCE_DIR/"
 # Verify stable local key; no real account credentials are logged.
 test "$ANON_KEY" = "$(cat "$dir/public-anon-key")"
+bash "$HERE/build-hierarchy-probe.sh"
 python3 "$HERE/ui.py"

@@ -1,4 +1,4 @@
-import json, os, re, subprocess, sys, time
+import base64, json, os, re, secrets, subprocess, sys, time
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
@@ -9,9 +9,55 @@ EVIDENCE.mkdir(exist_ok=True)
 def adb(*args, binary=False):
     return subprocess.check_output(['adb',*args],timeout=35,text=not binary)
 
+_use_idle_free_probe = False
+PROBE_COMPONENT = 'com.skatequest.qa.hierarchy/.Dump'
+
+def probe_ui():
+    # New nonce for every request: an earlier hierarchy can never satisfy this call.
+    nonce = secrets.token_hex(16)
+    result = subprocess.run(
+        ['adb','shell','am','instrument','-w','-r','-e','nonce',nonce,PROBE_COMPONENT],
+        check=True,timeout=40,capture_output=True,text=True,
+    )
+    output = result.stdout
+    if 'INSTRUMENTATION_CODE: -1' not in output or f'INSTRUMENTATION_RESULT: nonce={nonce}' not in output.splitlines():
+        raise subprocess.SubprocessError('Idle-free probe did not return a successful fresh snapshot')
+    encoded = [line.split('=',1)[1] for line in output.splitlines()
+               if line.startswith('INSTRUMENTATION_RESULT: tree64=')]
+    if len(encoded) != 1:
+        raise subprocess.SubprocessError('Idle-free probe hierarchy missing or ambiguous')
+    try:
+        raw = base64.b64decode(encoded[0],validate=True).decode('utf-8')
+        root = ET.fromstring(raw)
+        if root.tag != 'hierarchy' or root.find('node') is None:
+            raise ValueError('Empty native hierarchy')
+    except (ValueError,ET.ParseError) as exc:
+        raise subprocess.SubprocessError('Idle-free probe hierarchy invalid') from exc
+    return raw
+
 def ui():
-    adb('shell','uiautomator','dump','/sdcard/skq-ui.xml')
-    return adb('shell','cat','/sdcard/skq-ui.xml')
+    global _use_idle_free_probe
+    if _use_idle_free_probe:
+        return probe_ui()
+    # Android CLI can return status 0 on ERROR. Remove any prior file first;
+    # validate the fresh dump and only then permit host-side XML actions.
+    adb('shell','rm','-f','/sdcard/skq-ui.xml')
+    result = subprocess.run(
+        ['adb','shell','uiautomator','dump','/sdcard/skq-ui.xml'],
+        timeout=35,capture_output=True,text=True,
+    )
+    message = (result.stdout + result.stderr).casefold()
+    if 'could not get idle state' in message:
+        print('QA accessibility stream busy; switch to read-only idle-free probe',flush=True)
+        _use_idle_free_probe = True
+        return probe_ui()
+    if result.returncode or 'error:' in message or 'dumped to:' not in message:
+        raise subprocess.SubprocessError('Android CLI hierarchy dump did not succeed')
+    raw = adb('shell','cat','/sdcard/skq-ui.xml')
+    root = ET.fromstring(raw)
+    if root.tag != 'hierarchy' or root.find('node') is None:
+        raise subprocess.SubprocessError('Fresh Android CLI hierarchy is empty')
+    return raw
 
 def select_node(nodes,label,kind):
     expected=label.strip().casefold()
@@ -408,9 +454,12 @@ try:
     main()
 finally:
     try:
-        evidence_xml('terminal-ui.xml',ui())
         snap('terminal')
         focus_snapshot()
+        try:
+            evidence_xml('terminal-ui.xml',ui())
+        except Exception as err:
+            print('Terminal fresh hierarchy unavailable:',type(err).__name__,file=sys.stderr)
         # Retain JS/Android logs, scrub temporary fixture password and email only.
         logs=adb('logcat','-d','-s','ReactNativeJS','AndroidRuntime')
         for k in ('email','password'): logs=logs.replace(STATE[k],'[synthetic redacted]')
