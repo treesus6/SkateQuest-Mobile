@@ -34,6 +34,8 @@ import { supabase } from '../lib/supabase';
 import { profilesService } from '../lib/profilesService';
 import { useNavigation } from '../lib/useNavigation';
 import { useAuthStore } from '../stores/useAuthStore';
+import { liveSkatingService, LiveSkater } from '../lib/liveSkatingService';
+import { Logger } from '../lib/logger';
 
 const INK = '#07080B';
 const PAPER = '#F6F0E5';
@@ -66,7 +68,8 @@ export default function HomeSceneScreen() {
   const { user } = useAuthStore();
   const navigation = useNavigation<any>();
   const [profile, setProfile] = useState<HomeProfile | null>(null);
-  const [checkins, setCheckins] = useState<any[]>([]);
+  const [checkins, setCheckins] = useState<LiveSkater[]>([]);
+  const [liveError, setLiveError] = useState(false);
   const [quests, setQuests] = useState<any[]>([]);
   const [clips, setClips] = useState<any[]>([]);
   const [bounties, setBounties] = useState<any[]>([]);
@@ -83,12 +86,9 @@ export default function HomeSceneScreen() {
 
     const [profileRes, liveRes, questRes, clipRes, bountyRes, mediaRes] = await Promise.all([
       profilesService.getById(user.id),
-      supabase
-        .from('live_checkins')
-        .select('*,profiles(username,avatar_url)')
-        .gt('expires_at', new Date().toISOString())
-        .order('created_at', { ascending: false })
-        .limit(8),
+      liveSkatingService.getActive(8)
+        .then(data => ({ data, error: null }))
+        .catch(error => ({ data: null, error })),
       supabase
         .from('daily_quests')
         .select('id,title,description,xp_reward,quest_type')
@@ -114,8 +114,16 @@ export default function HomeSceneScreen() {
         .limit(12),
     ]);
 
+    if (useAuthStore.getState().user?.id !== user.id) return;
     if (profileRes.data) setProfile(profileRes.data as HomeProfile);
-    setCheckins(liveRes.data ?? []);
+    if (liveRes.error) {
+      Logger.error('Home live skating feed failed', liveRes.error);
+      setLiveError(true);
+      setCheckins([]);
+    } else {
+      setLiveError(false);
+      setCheckins(liveRes.data ?? []);
+    }
     setQuests(questRes.data ?? []);
     setClips(clipRes.data ?? []);
     setBounties(bountyRes.data ?? []);
@@ -123,6 +131,8 @@ export default function HomeSceneScreen() {
   }, [user?.id]);
 
   useEffect(() => {
+    setCheckins([]);
+    setLiveError(false);
     void loadData().finally(() => setLoading(false));
 
     Animated.timing(intro, {
@@ -262,7 +272,7 @@ export default function HomeSceneScreen() {
             <View style={s.tickerDot} />
             <Text style={s.tickerText}>SCENE PULSE</Text>
             <Text style={s.tickerSlash}>/</Text>
-            <Text style={s.tickerMetric}>{checkins.length} OUT</Text>
+            <Text style={s.tickerMetric}>{liveError ? "–" : checkins.length} OUT</Text>
             <Text style={s.tickerSlash}>/</Text>
             <Text style={s.tickerMetric}>{bounties.length} BOUNTIES</Text>
             <Text style={s.tickerSlash}>/</Text>
@@ -393,15 +403,15 @@ export default function HomeSceneScreen() {
                   </View>
                   <Text style={s.skaterName}>@{item.profiles?.username || 'skater'}</Text>
                   <View style={s.skaterSpotRow}>
-                    <MapPin color={ORANGE} size={12} />
-                    <Text style={s.skaterSpot} numberOfLines={1}>{item.park_name || 'at a skate spot'}</Text>
+                    {item.mode === 'cruising' ? <Flame color={ORANGE} size={12} /> : <MapPin color={ORANGE} size={12} />}
+                    <Text style={s.skaterSpot} numberOfLines={1}>{item.mode === 'cruising' ? 'Out skating' : item.park_name || 'Verified spot'}</Text>
                   </View>
                 </Pressable>
               )) : (
                 <Pressable style={s.emptyLivePaper} onPress={() => go('LiveCheckIn')}>
                   <Flame color={ORANGE} size={22} />
-                  <Text style={s.emptyLivePaperTitle}>Nobody checked in yet.</Text>
-                  <Text style={s.emptyLivePaperText}>Start the session and put your spot on the live scene.</Text>
+                  <Text style={s.emptyLivePaperTitle}>{liveError ? 'Live scene unavailable' : 'Nobody checked in yet.'}</Text>
+                  <Text style={s.emptyLivePaperText}>{liveError ? 'Open the live scene to retry.' : 'Share your skating status anywhere, or check in at a spot.'}</Text>
                 </Pressable>
               )}
             </ScrollView>
