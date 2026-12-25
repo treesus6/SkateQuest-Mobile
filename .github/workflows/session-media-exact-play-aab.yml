@@ -1,0 +1,140 @@
+name: Build exact session and media Play candidate
+
+on:
+  push:
+    branches: [qa/session-media-play-aab-20261225]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build signed Play AAB with Expo credentials
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: c1e9e230883d4469437dbd9e786c0287c7b3e823
+
+      - name: Verify approved source and alpha configuration
+        run: |
+          test "$(git rev-parse HEAD)" = "c1e9e230883d4469437dbd9e786c0287c7b3e823"
+          node - <<'NODE'
+          const c = require('./eas.json');
+          if (c.submit.production.android.track !== 'alpha' || c.build.production.android.buildType !== 'app-bundle' || c.build.production.channel !== 'production') throw Error('Unexpected release config');
+          NODE
+
+      - name: Setup Node 22.22.1
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22.22.1'
+          cache: npm
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Setup Expo + EAS
+        uses: expo/expo-github-action@v9
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Prepare production environment
+        env:
+          EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
+          EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
+          EXPO_PUBLIC_MAPBOX_ACCESS_TOKEN: ${{ secrets.EXPO_PUBLIC_MAPBOX_ACCESS_TOKEN }}
+          EXPO_PUBLIC_SENTRY_DSN: ${{ secrets.EXPO_PUBLIC_SENTRY_DSN }}
+          MAPBOX_DOWNLOADS_TOKEN: ${{ secrets.MAPBOX_DOWNLOADS_TOKEN }}
+          EXPO_PUBLIC_ENV: production
+        run: |
+          node - <<'NODE'
+          const { writeFileSync } = require('node:fs');
+          const required = [
+            'EXPO_PUBLIC_SUPABASE_URL',
+            'EXPO_PUBLIC_SUPABASE_ANON_KEY',
+            'EXPO_PUBLIC_MAPBOX_ACCESS_TOKEN',
+            'EXPO_PUBLIC_SENTRY_DSN',
+            'MAPBOX_DOWNLOADS_TOKEN',
+          ];
+          const missing = required.filter((name) => !process.env[name]);
+          if (missing.length) throw new Error(`Missing GitHub build secrets: ${missing.join(', ')}`);
+          if (!process.env.EXPO_PUBLIC_MAPBOX_ACCESS_TOKEN.startsWith('pk.')) {
+            throw new Error('EXPO_PUBLIC_MAPBOX_ACCESS_TOKEN must be a Mapbox public token beginning with pk.');
+          }
+          if (!process.env.MAPBOX_DOWNLOADS_TOKEN.startsWith('sk.')) {
+            throw new Error('MAPBOX_DOWNLOADS_TOKEN must be a Mapbox secret token beginning with sk.');
+          }
+          const names = [...required, 'EXPO_PUBLIC_ENV'];
+          const contents = names
+            .map((name) => `${name}=${JSON.stringify(process.env[name] || '')}`)
+            .join('\n');
+          writeFileSync('.env.local', `${contents}\n`, { mode: 0o600 });
+          NODE
+
+      - name: Build signed Play bundle locally
+        run: eas build --platform android --profile production --local --non-interactive --freeze-credentials --output ./skatequest-play.aab
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
+          EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
+          EXPO_PUBLIC_MAPBOX_ACCESS_TOKEN: ${{ secrets.EXPO_PUBLIC_MAPBOX_ACCESS_TOKEN }}
+          EXPO_PUBLIC_SENTRY_DSN: ${{ secrets.EXPO_PUBLIC_SENTRY_DSN }}
+          MAPBOX_DOWNLOADS_TOKEN: ${{ secrets.MAPBOX_DOWNLOADS_TOKEN }}
+          RNMAPBOX_MAPS_DOWNLOAD_TOKEN: ${{ secrets.MAPBOX_DOWNLOADS_TOKEN }}
+          GRADLE_OPTS: '-Dorg.gradle.jvmargs=-Xmx4g -Dorg.gradle.daemon=false'
+
+      - name: Verify bundle and signing certificate
+        run: |
+          test -s skatequest-play.aab
+          unzip -t skatequest-play.aab
+          jarsigner -verify skatequest-play.aab | tee /tmp/skate-aab-signature.txt
+          grep -F 'jar verified.' /tmp/skate-aab-signature.txt
+          fingerprint="$(keytool -printcert -jarfile skatequest-play.aab | awk '/SHA256:/{gsub(":", "", $2); print $2; exit}')"
+          test "$fingerprint" = "2FC959AD2A2940BA8B831B3B5250ADCF45FB8148F9C83C50C3F84BAA3C8A3A0B"
+          curl --fail --location --silent --show-error --retry 3 https://github.com/google/bundletool/releases/download/1.18.2/bundletool-all-1.18.2.jar -o /tmp/bundletool.jar
+          java -jar /tmp/bundletool.jar validate --bundle=skatequest-play.aab
+          java -jar /tmp/bundletool.jar dump manifest --bundle=skatequest-play.aab --module=base > /tmp/skate-aab-manifest.xml
+          python3 - <<'PY'
+          import hashlib, json, xml.etree.ElementTree as ET, zipfile
+          from pathlib import Path
+          p = Path('skatequest-play.aab')
+          manifest = ET.parse('/tmp/skate-aab-manifest.xml').getroot()
+          ns='{http://schemas.android.com/apk/res/android}'
+          assert manifest.attrib['package']=='com.treesus6.skatequest'
+          version=int(manifest.attrib[ns+'versionCode'])
+          assert version>54
+          assert int(manifest.find('uses-sdk').attrib[ns+'targetSdkVersion'])>=36
+          with zipfile.ZipFile(p) as z:
+            js=z.read('base/assets/index.android.bundle')
+            assert len(js)>1000000 and b'LOG A SKATE HERE' in js and b'start_skate_activity_session_with_timezone' in js
+            assert b'hreeuqdgrwvnxquxohod.supabase.co' in js
+            assert b'10.0.2.2:54321' not in js
+            assert z.testzip() is None
+          evidence={'source':'c1e9e230883d4469437dbd9e786c0287c7b3e823','sha256':hashlib.sha256(p.read_bytes()).hexdigest(),'package':manifest.attrib['package'],'versionCode':version,'versionName':manifest.attrib[ns+'versionName'],'targetSdk':int(manifest.find('uses-sdk').attrib[ns+'targetSdkVersion']),'uploadCertificate':'2FC959AD2A2940BA8B831B3B5250ADCF45FB8148F9C83C50C3F84BAA3C8A3A0B','size':p.stat().st_size,'trackRequested':'alpha','submitted':False}
+          Path('play-candidate-provenance.json').write_text(json.dumps(evidence,indent=2)+'\n')
+          print(json.dumps(evidence))
+          PY
+
+      - name: Upload signed Play AAB
+        uses: actions/upload-artifact@v7
+        with:
+          name: skatequest-session-media-play-candidate
+          path: |
+            skatequest-play.aab
+            play-candidate-provenance.json
+          retention-days: 14
+          if-no-files-found: error
