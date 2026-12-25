@@ -60,3 +60,18 @@ insert into achievements(name,description,category,requirement_type,requirement_
  ('Regular','Fixture regular','session','sessions_completed',10,200);
 -- Local fixture administrator only (test data setup and four-hour clock simulation).
 grant all on profiles,skate_activity_sessions,skate_session_tricks,achievements,user_achievements,xp_reward_ledger,activity_feed,media,spot_claims,clip_votes,crew_members,crews to service_role;
+
+-- Canonical streak dependencies: minimal isolated fixture schema only.
+create table public.challenge_submissions(user_id uuid,status text,approved_at timestamptz);
+create table public.bounty_submissions(user_id uuid,status text,approved_at timestamptz);
+create table public.spot_claim_submissions(user_id uuid,status text,reviewed_at timestamptz);
+create table public.bingo_cell_submissions(user_id uuid,status text,reviewed_at timestamptz);
+alter table public.challenge_submissions enable row level security;
+alter table public.bounty_submissions enable row level security;
+alter table public.spot_claim_submissions enable row level security;
+alter table public.bingo_cell_submissions enable row level security;
+revoke all on public.challenge_submissions,public.bounty_submissions,public.spot_claim_submissions,public.bingo_cell_submissions from public,anon,authenticated;
+grant all on public.challenge_submissions,public.bounty_submissions,public.spot_claim_submissions,public.bingo_cell_submissions to service_role;
+-- The 7-day achievement already exists live; add to isolated smoke test catalog.
+insert into public.achievements(name,description,category,requirement_type,requirement_value,xp_reward)
+values ('On Fire','Verified streak fixture','progression','streak_days',7,300);
