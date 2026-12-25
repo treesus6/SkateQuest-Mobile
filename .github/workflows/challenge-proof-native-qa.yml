@@ -1,0 +1,71 @@
+# Copy directory under scripts/challenge-proof-android in approved QA-only branch.
+# Manual only; no Play upload or OTA publishing.
+name: Android challenge proof real-local QA
+on:
+  push:
+    branches: [qa/challenge-native-real-local-20261225]
+    paths: ['.github/workflows/challenge-proof-native-qa.yml', 'scripts/challenge-proof-android/**']
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    env:
+      CI: '1'
+      GRADLE_USER_HOME: /tmp/skq-proof-gradle
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.22.1'
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.79.0
+      - name: Install deps and local QA tools
+        run: |
+          npm ci
+          npm install --global eas-cli
+          command -v psql && command -v ffmpeg || {
+            sudo apt-get update -qq
+            sudo apt-get install -y postgresql-client ffmpeg
+          }
+      - name: Stage isolated local Supabase and save local public key
+        run: bash scripts/challenge-proof-android/prepare-local.sh init
+      - name: Existing signed QA APK only (no upload)
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          EXPO_PUBLIC_MAPBOX_ACCESS_TOKEN: ${{ secrets.EXPO_PUBLIC_MAPBOX_ACCESS_TOKEN }}
+          MAPBOX_DOWNLOADS_TOKEN: ${{ secrets.MAPBOX_DOWNLOADS_TOKEN }}
+        run: bash scripts/challenge-proof-android/build-qa.sh
+      - name: Restart disposable backend and seed synthetic proof targets
+        run: bash scripts/challenge-proof-android/prepare-local.sh seed
+      - name: Enable KVM
+        run: test -e /dev/kvm && sudo chmod 666 /dev/kvm
+      - name: Run ordinary Android sign-in, picker and proof submissions
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: default
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 2048M
+          heap-size: 384M
+          script: bash scripts/challenge-proof-android/run-native.sh
+      - name: Capture only synthetic UI and readback evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: challenge-proof-native-QA-evidence
+          path: /tmp/skq-proof-android-evidence/
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Destroy only the disposable local project
+        if: always()
+        run: bash scripts/challenge-proof-android/prepare-local.sh stop
