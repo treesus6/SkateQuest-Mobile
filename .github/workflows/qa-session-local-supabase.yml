@@ -1,0 +1,63 @@
+name: Real local Supabase session API smoke (QA only)
+on:
+  push:
+    branches: [qa/session-actual-local-supabase-20261225]
+    paths: ['.github/workflows/qa-session-local-supabase.yml', 'qa/session-local/**']
+permissions:
+  contents: read
+jobs:
+  session-api:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22.22.1'
+      - uses: supabase/setup-cli@v1
+        with:
+          version: '2.79.0'
+      - name: Start a fresh isolated local Supabase project
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          echo "SQ_QA_WORK=$work" >> "$GITHUB_ENV"
+          supabase init --workdir "$work"
+          # Never link a hosted project or use repo secrets.
+          sed -i -E 's/^major_version = [0-9]+/major_version = 17/' "$work/supabase/config.toml"
+          grep -Fx 'major_version = 17' "$work/supabase/config.toml"
+          supabase start --workdir "$work"
+          supabase status --workdir "$work" -o env > "$work/local.env"
+          chmod 600 "$work/local.env"
+      - name: Install only the scoped baseline schema and exact migration
+        shell: bash
+        run: |
+          set -euo pipefail
+          source "$SQ_QA_WORK/local.env"
+          case "$DB_URL" in postgres*://*@127.0.0.1:54322/*|postgres*://*@localhost:54322/*) ;; *) echo "Refusing non-local database"; exit 1;; esac
+          case "$API_URL" in http://127.0.0.1:54321|http://localhost:54321) ;; *) echo "Refusing non-local API"; exit 1;; esac
+          for filename in baseline-schema.sql baseline-functions.sql live-trigger-functions.sql baseline-triggers.sql baseline-grants.sql; do
+            psql -X -q -v ON_ERROR_STOP=1 "$DB_URL" -f "qa/session-local/$filename"
+          done
+          psql -X -q -v ON_ERROR_STOP=1 "$DB_URL" -f supabase/migrations/20261225001906_verified_session_achievement_awards.sql
+          psql -X -q -v ON_ERROR_STOP=1 "$DB_URL" -c "notify pgrst, 'reload schema';"
+      - name: Verify real Auth and persisted session state through HTTP API
+        shell: bash
+        run: |
+          set -euo pipefail
+          set -a
+          source "$SQ_QA_WORK/local.env"
+          set +a
+          # Retry only schema visibility, not state-altering test operations.
+          for n in $(seq 1 12); do
+            if curl -fsS "$API_URL/rest/v1/achievements?select=id&limit=1" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $SERVICE_ROLE_KEY" >/dev/null; then break; fi
+            sleep 2
+          done
+          node qa/session-local/session-api-smoke.mjs
+      - name: Stop local project
+        if: always()
+        run: |
+          if [ -n "${SQ_QA_WORK:-}" ] && [ -d "$SQ_QA_WORK" ]; then
+            supabase stop --workdir "$SQ_QA_WORK" --no-backup || true
+          fi
