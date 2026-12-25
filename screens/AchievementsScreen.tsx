@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { Lock, Sparkles, Trophy, Zap } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useFocusEffect } from 'expo-router';
 import { useAuthStore } from '../stores/useAuthStore';
 import { useAchievementStore } from '../stores/useAchievementStore';
 import AchievementCard from '../components/AchievementCard';
@@ -33,16 +34,20 @@ export default function AchievementsScreen() {
     recentUnlock,
     loadAchievements,
     loadUserAchievements,
+    checkAndUnlock,
     hideUnlockModal,
   } = useAchievementStore();
   const [refreshing, setRefreshing] = useState(false);
 
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     if (!user?.id) return;
-    loadUserAchievements(user.id).catch(error => {
-      Logger.error('Failed to load user achievements', error);
+    checkAndUnlock(user.id).catch(error => {
+      Logger.error('Failed to check achievements', error);
+      return loadUserAchievements(user.id).catch(loadError => {
+        Logger.error('Failed to load user achievements', loadError);
+      });
     });
-  }, [user?.id, loadUserAchievements]);
+  }, [user?.id, checkAndUnlock, loadUserAchievements]));
 
   useEffect(() => {
     if (achievements.length === 0) {
@@ -56,13 +61,13 @@ export default function AchievementsScreen() {
     if (!user?.id) return;
     setRefreshing(true);
     try {
-      await Promise.all([loadAchievements(), loadUserAchievements(user.id)]);
+      await Promise.all([loadAchievements(), checkAndUnlock(user.id)]);
     } catch (error) {
       Logger.error('Failed to refresh achievements', error);
     } finally {
       setRefreshing(false);
     }
-  }, [user?.id, loadAchievements, loadUserAchievements]);
+  }, [user?.id, loadAchievements, checkAndUnlock]);
 
   const achievementsByTier = achievements.reduce(
     (acc, achievement) => {
