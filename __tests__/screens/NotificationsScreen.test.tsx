@@ -30,3 +30,15 @@ it('shows a real backend failure rather than a deceptive empty inbox', async () 
   await waitFor(() => expect(view.getByText('Could not load notifications. Try refreshing.')).toBeTruthy());
   expect(view.queryByText('All quiet')).toBeNull();
 });
+it('keeps a failed delete visible, lets the user retry, and removes it only after success', async () => {
+  const deletion=jest.spyOn(notificationsService,'deleteNotification').mockRejectedValueOnce(new Error('denied')).mockResolvedValueOnce(undefined);
+  const view=await render(<NotificationsScreen />);
+  await waitFor(()=>expect(view.getByText('already read')).toBeTruthy());
+  fireEvent.press(view.getAllByText('Delete')[0]);
+  await waitFor(()=>expect(view.getByText('Could not delete notification. Try again.')).toBeTruthy());
+  expect(view.getByText('already read')).toBeTruthy();
+  fireEvent.press(view.getAllByText('Delete')[0]);
+  await waitFor(()=>expect(view.queryByText('already read')).toBeNull());
+  expect(view.queryByText('Could not delete notification. Try again.')).toBeNull();
+  expect(deletion).toHaveBeenLastCalledWith('already read','owner');
+},20000);

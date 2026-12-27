@@ -27,6 +27,9 @@ for(const key of ['API_URL','DB_URL']){
 assert(process.env.ANON_KEY && process.env.SERVICE_ROLE_KEY,'Local keys absent');
 JS
 psql "$DB_URL" -X --set=ON_ERROR_STOP=1 --single-transaction -f "$SCRIPT_DIR/schema.sql"
+if [[ "${VERIFY_DELETE_PROPOSAL:-0}" = 1 ]]; then
+  psql "$DB_URL" -X --set=ON_ERROR_STOP=1 --single-transaction -f "$SCRIPT_DIR/delete-grant-proposal.sql"
+fi
 for attempt in {1..30}; do
   if curl -fsS -o /dev/null "$API_URL/rest/v1/notifications?select=id&limit=1" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $ANON_KEY"; then break; fi
   if [[ "$attempt" == 30 ]]; then echo 'Local REST schema did not become visible' >&2; exit 3; fi

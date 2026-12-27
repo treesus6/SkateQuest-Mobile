@@ -72,3 +72,15 @@ const anonymous=service(client());
 assert.deepEqual(await anonymous.getNotifications(a.id),[]);
 await assert.rejects(()=>anonymous.markAsRead(ids[0]),e=>e.code==='NOTIFICATIONS_MARK_READ_FAILED');
 console.log('PASS: exact notificationsService via actual Supabase Auth + PostgREST, nullable unread count, one/all read persistence after sign-out/fresh login, cross-account and anonymous RLS denial; other account unchanged.');
+
+if (process.env.VERIFY_DELETE_PROPOSAL === '1') {
+  await assert.rejects(()=>fresh.deleteNotification(ids[3],a.id), e=>e.code==='NOTIFICATIONS_DELETE_FAILED');
+  await assert.rejects(()=>fresh.deleteNotification(ids[3],b.id), e=>e.code==='NOTIFICATIONS_DELETE_FAILED');
+  await assert.rejects(()=>anonymous.deleteNotification(ids[0],a.id), e=>e.code==='NOTIFICATIONS_DELETE_FAILED');
+  await fresh.deleteNotification(ids[0],a.id);
+  await assert.rejects(()=>fresh.deleteNotification(ids[0],a.id), e=>e.code==='NOTIFICATIONS_DELETE_FAILED');
+  const reauth=service(await signIn(a));
+  assert.deepEqual(map(await reauth.getNotifications(a.id)),{[ids[1]]:true,[ids[2]]:true});
+  assert.deepEqual(map(await second.getNotifications(b.id)),{[ids[3]]:false,[ids[4]]:null});
+  console.log('PASS: exact client Delete path with proposed authenticated-only grant in disposable stack, persisted after fresh login; missing rows, other owner and anonymous denied; other user unchanged.');
+}

@@ -28,3 +28,21 @@ it('marks all loaded notifications read after backend success', async () => {
   expect(useNotificationStore.getState().notifications.every(n => n.read === true)).toBe(true);
   expect(useNotificationStore.getState().unreadCount).toBe(0);
 });
+it('decrements count only for a successfully deleted unread or null row', async () => {
+  const deletion = jest.spyOn(notificationsService,'deleteNotification').mockResolvedValue(undefined);
+  useNotificationStore.setState({notifications:[make('unread-null',null), make('unread-false',false),make('already-read',true)],unreadCount:2});
+  await useNotificationStore.getState().deleteNotification('already-read','owner');
+  expect(useNotificationStore.getState().unreadCount).toBe(2);
+  await useNotificationStore.getState().deleteNotification('unread-null','owner');
+  expect(useNotificationStore.getState().unreadCount).toBe(1);
+  await useNotificationStore.getState().deleteNotification('unread-false','owner');
+  expect(useNotificationStore.getState().unreadCount).toBe(0);
+  expect(deletion).toHaveBeenLastCalledWith('unread-false','owner');
+  expect(useNotificationStore.getState().notifications).toEqual([]);
+});
+it('preserves unread row and badge if deletion fails', async () => {
+  jest.spyOn(notificationsService,'deleteNotification').mockRejectedValue(new Error('denied'));
+  await expect(useNotificationStore.getState().deleteNotification('unread','owner')).rejects.toThrow();
+  expect(useNotificationStore.getState().notifications[0]).toMatchObject({id:'unread',read:null});
+  expect(useNotificationStore.getState().unreadCount).toBe(1);
+});

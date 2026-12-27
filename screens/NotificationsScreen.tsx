@@ -97,8 +97,9 @@ export default function NotificationsScreen() {
   }, [markAsRead]);
 
   const handleDelete = useCallback(async (id: string) => {
-    try { await deleteNotification(id); } catch (error) { Logger.error('Failed to delete notification', error); }
-  }, [deleteNotification]);
+    if (!user?.id) return;
+    try { await deleteNotification(id, user.id); setErrorMessage(null); } catch (error) { Logger.error('Failed to delete notification', error); setErrorMessage('Could not delete notification. Try again.'); }
+  }, [deleteNotification, user?.id]);
 
   const handleMarkAllAsRead = useCallback(async () => {
     if (!user?.id || unreadCount === 0) return;

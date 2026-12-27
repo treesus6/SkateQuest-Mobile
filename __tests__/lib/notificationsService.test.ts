@@ -45,3 +45,18 @@ it('refuses mark-all false success with no returned data', async () => {
   query({ data: null, error: null });
   await expect(notificationsService.markAllAsRead('owner')).rejects.toThrow();
 });
+it('deletes only a named owner row and confirms returned id', async () => {
+  const chain = query({ data: { id: 'notice' }, error: null });
+  chain.delete = jest.fn(() => chain);
+  await notificationsService.deleteNotification('notice','owner');
+  expect(chain.delete).toHaveBeenCalled();
+  expect(chain.eq).toHaveBeenCalledWith('id','notice');
+  expect(chain.eq).toHaveBeenCalledWith('user_id','owner');
+  expect(chain.select).toHaveBeenCalledWith('id');
+  expect(chain.single).toHaveBeenCalled();
+});
+it('refuses delete success when no row returned', async () => {
+  const chain = query({ data: null, error: null });
+  chain.delete = jest.fn(() => chain);
+  await expect(notificationsService.deleteNotification('not-owned','owner')).rejects.toThrow();
+});

@@ -21,7 +21,7 @@ interface NotificationStoreState {
   addNotification: (notification: Notification) => void;
   markAsRead: (notificationId: string) => Promise<void>;
   markAllAsRead: (userId: string) => Promise<void>;
-  deleteNotification: (notificationId: string) => Promise<void>;
+  deleteNotification: (notificationId: string, userId: string) => Promise<void>;
   refreshNotifications: (userId: string) => Promise<void>;
   setLoading: (loading: boolean) => void;
 }
@@ -123,12 +123,15 @@ export const useNotificationStore = create<NotificationStoreState>((set, get) =>
     }
   },
 
-  deleteNotification: async (notificationId: string) => {
+  deleteNotification: async (notificationId: string, userId: string) => {
     try {
-      await notificationsService.deleteNotification(notificationId);
-      const updated = get().notifications.filter(n => n.id !== notificationId);
+      await notificationsService.deleteNotification(notificationId, userId);
+      const current = get().notifications;
+      const wasUnread = current.some(n => n.id === notificationId && n.user_id === userId && n.read !== true);
+      const updated = current.filter(n => n.id !== notificationId || n.user_id !== userId);
       set({
         notifications: updated,
+        unreadCount: Math.max(0, get().unreadCount - (wasUnread ? 1 : 0)),
       });
       Logger.info('Notification deleted', { notificationId });
     } catch (error) {

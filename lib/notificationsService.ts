@@ -70,14 +70,18 @@ export const notificationsService = {
     }
   },
 
-  async deleteNotification(notificationId: string) {
+  async deleteNotification(notificationId: string, userId: string) {
     try {
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from('notifications')
         .delete()
-        .eq('id', notificationId);
+        .eq('id', notificationId)
+        .eq('user_id', userId)
+        .select('id')
+        .single();
 
       if (error) throw error;
+      if (data?.id !== notificationId) throw new Error('Notification deletion could not be verified');
     } catch (error) {
       Logger.error('notificationsService.deleteNotification failed', error);
       throw new ServiceError('Failed to delete notification', 'NOTIFICATIONS_DELETE_FAILED', error);
