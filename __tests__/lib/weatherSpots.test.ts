@@ -8,13 +8,13 @@ const row = (id: string, meters: number) => ({
 
 describe('Weather spots nearby contract', () => {
   it('requests one bounded location query and selects nearest valid spots before the display cap', async () => {
-    const data = Array.from({ length: 30 }, (_, i) => row('spot-' + i, 3000 - i * 100));
+    const data = Array.from({ length: 60 }, (_, i) => row('spot-' + i, 6000 - i * 100));
     data.unshift(row('outside', WEATHER_SPOT_RADIUS_METERS + 1));
     const nearby = jest.fn(async (_lat: number, _lon: number, _radius: number) => ({ data, error: null }));
     const spots = await loadNearbyWeatherSpots(45.6, -122.6, nearby);
     expect(nearby).toHaveBeenCalledWith(45.6, -122.6, 50000);
     expect(spots).toHaveLength(20);
-    expect(spots[0]).toMatchObject({ id: 'spot-29', rating: 4.5, distanceMiles: 100 / 1609.344, shelter: 'unknown' });
+    expect(spots[0]).toMatchObject({ id: 'spot-59', rating: 4.5, distanceMiles: 100 / 1609.344, shelter: 'unknown' });
     expect(spots.some(spot => spot.id === 'outside')).toBe(false);
   });
 
