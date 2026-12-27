@@ -26,7 +26,7 @@ export const notificationsService = {
         .from('notifications')
         .select('*', { count: 'exact', head: true })
         .eq('user_id', userId)
-        .is('read_at', null);
+        .not('read', 'is', true);
 
       if (error) throw error;
       return count ?? 0;
@@ -38,12 +38,15 @@ export const notificationsService = {
 
   async markAsRead(notificationId: string) {
     try {
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from('notifications')
-        .update({ read_at: new Date().toISOString() })
-        .eq('id', notificationId);
+        .update({ read: true })
+        .eq('id', notificationId)
+        .select('id,read')
+        .single();
 
       if (error) throw error;
+      if (!data || data.read !== true) throw new Error('Notification read state could not be verified');
     } catch (error) {
       Logger.error('notificationsService.markAsRead failed', error);
       throw new ServiceError('Failed to mark notification as read', 'NOTIFICATIONS_MARK_READ_FAILED', error);
@@ -52,13 +55,15 @@ export const notificationsService = {
 
   async markAllAsRead(userId: string) {
     try {
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from('notifications')
-        .update({ read_at: new Date().toISOString() })
+        .update({ read: true })
         .eq('user_id', userId)
-        .is('read_at', null);
+        .not('read', 'is', true)
+        .select('id,read');
 
       if (error) throw error;
+      if (!data || data.some(row => row.read !== true)) throw new Error('Notification read states could not be verified');
     } catch (error) {
       Logger.error('notificationsService.markAllAsRead failed', error);
       throw new ServiceError('Failed to mark all as read', 'NOTIFICATIONS_MARK_ALL_READ_FAILED', error);
