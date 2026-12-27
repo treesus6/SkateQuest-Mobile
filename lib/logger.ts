@@ -120,6 +120,28 @@ function sanitizeData(data: any): any {
   return sanitized;
 }
 
+/** Keep machine diagnostics, never forward arbitrary exception text, payloads or stacks. */
+function normalizeError(error: unknown, depth = 0): Record<string, unknown> {
+  const record = (typeof error === 'object' && error !== null ? error : {}) as Record<string, unknown>;
+  const message = typeof error === 'string' ? error : typeof record.message === 'string' ? record.message : '';
+  const category = record.cause != null ? 'wrapped-error' : !message.trim() ? 'empty-message'
+    : /network request failed|failed to fetch|networkerror|connection refused/i.test(message) ? 'network'
+    : /timeout|timed out|abort/i.test(message) ? 'timeout-or-aborted'
+    : 'error';
+  const result: Record<string, unknown> = {
+    category,
+    message: category === 'empty-message' ? 'No error message returned' :
+      category === 'network' ? 'Network request failed' :
+      category === 'timeout-or-aborted' ? 'Request timed out or was aborted' : 'Operation failed',
+  };
+  if (typeof record.code === 'string' && /^(?:PGRST[0-9]{3}|[0-9A-Z]{5}|[A-Z]+(?:_[A-Z]+){1,6}_FAILED)$/.test(record.code) && record.code.length <= 64) {
+    result.code = record.code;
+  }
+  if (typeof record.status === 'number' && Number.isInteger(record.status) && record.status >= 100 && record.status <= 599) result.status = record.status;
+  if (depth < 2 && record.cause != null && record.cause !== error) result.cause = normalizeError(record.cause, depth + 1);
+  return result;
+}
+
 /**
  * Logger with automatic sanitization
  */
@@ -150,15 +172,9 @@ export const Logger = {
    */
   error: (message: string, error?: Error | any, data?: any) => {
     const errorData = {
-      ...sanitizeData(data),
-      error:
-        error instanceof Error
-          ? {
-              name: error.name,
-              message: error.message,
-              stack: error.stack,
-            }
-          : error,
+      // Context may contain customer data, request bodies or credentials.
+      ...(data === undefined ? {} : { contextProvided: true }),
+      error: normalizeError(error),
     };
     log.error(message, errorData);
   },

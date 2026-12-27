@@ -2,14 +2,14 @@ import { create } from 'zustand';
 import { Logger } from '../lib/logger';
 import { notificationsService } from '../lib/notificationsService';
 
-interface Notification {
+export interface Notification {
   id: string;
   user_id: string;
   type: string;
   title: string;
   body?: string;
   data?: any;
-  read_at?: string;
+  read: boolean | null;
   created_at: string;
 }
 
@@ -21,7 +21,7 @@ interface NotificationStoreState {
   addNotification: (notification: Notification) => void;
   markAsRead: (notificationId: string) => Promise<void>;
   markAllAsRead: (userId: string) => Promise<void>;
-  deleteNotification: (notificationId: string) => Promise<void>;
+  deleteNotification: (notificationId: string, userId: string) => Promise<void>;
   refreshNotifications: (userId: string) => Promise<void>;
   setLoading: (loading: boolean) => void;
 }
@@ -63,7 +63,7 @@ export const useNotificationStore = create<NotificationStoreState>((set, get) =>
         const current = get().notifications;
         set({
           notifications: [newNotification, ...current],
-          unreadCount: get().unreadCount + 1,
+          unreadCount: get().unreadCount + (newNotification.read === true ? 0 : 1),
         });
         Logger.info('Real-time notification received', { type: newNotification.type });
       })
@@ -84,19 +84,19 @@ export const useNotificationStore = create<NotificationStoreState>((set, get) =>
     const current = get().notifications;
     set({
       notifications: [notification, ...current],
-      unreadCount: get().unreadCount + 1,
+      unreadCount: get().unreadCount + (notification.read === true ? 0 : 1),
     });
   },
 
   markAsRead: async (notificationId: string) => {
     try {
       await notificationsService.markAsRead(notificationId);
-      const updated = get().notifications.map(n =>
-        n.id === notificationId ? { ...n, read_at: new Date().toISOString() } : n
-      );
+      const current = get().notifications;
+      const wasUnread = current.some(n => n.id === notificationId && n.read !== true);
+      const updated = current.map(n => n.id === notificationId ? { ...n, read: true } : n);
       set({
         notifications: updated,
-        unreadCount: Math.max(0, get().unreadCount - 1),
+        unreadCount: Math.max(0, get().unreadCount - (wasUnread ? 1 : 0)),
       });
       Logger.info('Notification marked as read', { notificationId });
     } catch (error) {
@@ -110,7 +110,7 @@ export const useNotificationStore = create<NotificationStoreState>((set, get) =>
       await notificationsService.markAllAsRead(userId);
       const updated = get().notifications.map(n => ({
         ...n,
-        read_at: new Date().toISOString(),
+        read: true,
       }));
       set({
         notifications: updated,
@@ -123,12 +123,15 @@ export const useNotificationStore = create<NotificationStoreState>((set, get) =>
     }
   },
 
-  deleteNotification: async (notificationId: string) => {
+  deleteNotification: async (notificationId: string, userId: string) => {
     try {
-      await notificationsService.deleteNotification(notificationId);
-      const updated = get().notifications.filter(n => n.id !== notificationId);
+      await notificationsService.deleteNotification(notificationId, userId);
+      const current = get().notifications;
+      const wasUnread = current.some(n => n.id === notificationId && n.user_id === userId && n.read !== true);
+      const updated = current.filter(n => n.id !== notificationId || n.user_id !== userId);
       set({
         notifications: updated,
+        unreadCount: Math.max(0, get().unreadCount - (wasUnread ? 1 : 0)),
       });
       Logger.info('Notification deleted', { notificationId });
     } catch (error) {
