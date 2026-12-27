@@ -1,0 +1,11 @@
+# Seasonal reward ledger proof (review only)
+
+Dec 27 read-only backend metadata confirmed `claim_seasonal_reward(p_event_id uuid)` exists and is executable by authenticated, not anon. It inserts a unique per-user/event/date claim, then calls `increment_user_xp` without creating an unapplied ledger entry. The increment requires that entry and caps each increment at 500. Existing tables, constraints and read RLS are present; no write trigger on either seasonal table. Live aggregate event count: 0 total, 0 active; this is **not** an observed current-user claim failure or proof of the Sentry seasonal load error. The failure is reproducible when an active positive-reward event is configured. Do not seed fake seasons.
+
+The baseline contains the exact deployed functions, with terminators, retrieved through read-only schema metadata. The proposal retains the RPC signature, returned JSON, reward formula, event windows, current_date semantics, existing claims and RLS/grants. It calls the existing private server-side reward ledger helper, including chunking over 500, and rolls back on mismatched award totals. No data changes, new grants, or migration automatic deployment.
+
+Run with Node 24 and @electric-sql/pglite 0.6.4 installed in a disposable directory; set PGLITE_MODULE to the absolute ESM module path if needed.
+- RED: SEASONAL_RED=1 node scripts/seasonal-ledger-proof-local/fixture.mjs — exited 1: No unapplied reward-ledger entry matches this XP increment.
+- GREEN: node scripts/seasonal-ledger-proof-local/fixture.mjs — exited 0: active/expired/future windows, 50 and 600 XP (including 500+100 chunk), zero XP, legacy same-day claim, duplicate denial, per-user ownership and read isolation, no-auth and forged write denial, rollback on inconsistent prior ledger. Synthetic identities and events, no credentials.
+
+Before release: audit pending ledger entries and actual helper concurrency semantics (helper consumes a matching pending amount, not necessarily exact key); validate on disposable Supabase with actual Auth and concurrent claims; verify old Android client claim/read-back and relaunch; review and explicitly approve production migration. This isolated test does not establish live Android behavior. The related referral-ledger issue is #466, kept separate so seasonal review does not invalidate unrelated referral work.
