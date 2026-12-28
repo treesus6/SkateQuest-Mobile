@@ -9,7 +9,19 @@ case "$phase" in
    test ! -e "$pointer"
    dir="$(mktemp -d -t skq-proof-android-local-XXXXXX)"
    chmod 700 "$dir"; printf '%s\n' "$dir" > "$pointer"
-   cd "$dir"; supabase init; supabase start > start.log 2>&1
+   cd "$dir"; supabase init
+   python3 - <<'PY'
+from pathlib import Path
+import re
+p=Path('supabase/config.toml')
+s=p.read_text()
+m=re.search(r'(?ms)^\[auth\.email\][^\n]*\n(.*?)(?=^\[|\Z)',s)
+assert m, 'Missing local auth.email configuration'
+section,n=re.subn(r'(?m)^enable_confirmations[ \t]*=[ \t]*false[ \t]*$', 'enable_confirmations = true',m.group(1))
+assert n==1, 'Unexpected local email confirmation setting'
+p.write_text(s[:m.start(1)]+section+s[m.end(1):])
+PY
+   supabase start > start.log 2>&1
    umask 077; supabase status -o env > local-status.env
    # shellcheck disable=SC1091
    source local-status.env

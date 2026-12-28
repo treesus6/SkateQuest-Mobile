@@ -189,3 +189,23 @@ $function$;
 revoke execute on function apply_referral_code(text,uuid),get_referral_stats(uuid),increment_user_xp(uuid,integer),private.award_ledgered_xp(uuid,text,text,integer) from public,anon,authenticated;
 grant execute on function apply_referral_code(text,uuid),get_referral_stats(uuid) to authenticated;
 notify pgrst,'reload schema';
+
+-- Exact hosted catalog trigger/function observed Dec 28; installed only in disposable runner.
+CREATE OR REPLACE FUNCTION public.handle_new_user()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+  BEGIN
+      INSERT INTO public.profiles (id, username, xp, level)
+      VALUES (
+          NEW.id,
+          COALESCE(NEW.raw_user_meta_data->>'username', split_part(NEW.email, '@', 1)),
+          0,
+          1
+      );
+      RETURN NEW;
+  END;
+  $function$;
+CREATE TRIGGER on_auth_user_created AFTER INSERT ON auth.users FOR EACH ROW EXECUTE FUNCTION public.handle_new_user();

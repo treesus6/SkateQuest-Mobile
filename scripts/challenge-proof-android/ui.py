@@ -340,7 +340,30 @@ def main():
     tap('OK',kind='dialog',attempts=5)
     wait('NATIVEQA55',attempts=20)
     checkpoint('owner-code')
-    readback('redeem')
+    # New account must be created through native UI. No API referral write.
+    adb('shell','am','force-stop',PACKAGE)
+    assert adb('shell','pm','clear',PACKAGE).strip()=='Success'
+    launch_foreground(None)
+    try: tap('Dismiss beta notice',kind='action',attempts=3)
+    except AssertionError: pass
+    tap_visible_action('Sign Up',scroll=True)
+    wait('Create Account',attempts=20)
+    enter('Email',STATE['peer']['email'],'email',scroll=True)
+    enter('Password (min 8 characters)',STATE['peer']['password'],'password',scroll=True)
+    enter('Invite code','NATIVEQA55','email',scroll=True)
+    dismiss_keyboard_if_visible('signup')
+    checkpoint('signup-ready')
+    tap_visible_action('Sign Up',scroll=True)
+    wait('Check Your Email',attempts=24)
+    wait('Referral saved. If the code is valid, the 250 XP signup bonus applies after confirmation.',attempts=12)
+    checkpoint('signup-confirmation')
+    # Keep AsyncStorage intact across cold start. Confirm from actual local email,
+    # then sign in through Android; the pending signup code must be applied by app code.
+    adb('shell','am','force-stop',PACKAGE)
+    readback('confirm')
+    login(STATE['peer'])
+    checkpoint('new-skater-signed-in')
+    readback('signup')
     reset_login(STATE['owner'])
     launch_foreground('referral')
     wait('NATIVEQA55',attempts=20)
@@ -351,7 +374,7 @@ def main():
     reset_login(STATE['peer'])
     readback('peer-home')
     checkpoint('peer-after-relaunch')
-    print('PASS native Android referral creation and post-API redemption UI/readback; signup redemption UI not tested.')
+    print('PASS native Android signup referral, actual local email confirmation, same-device cold-login redemption and persisted rewards.')
 
 try:
     main()
