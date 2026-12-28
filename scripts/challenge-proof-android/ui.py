@@ -324,6 +324,17 @@ def main():
     wait('Report User')
     enter('Describe the issue in detail...','Synthetic%smoderation%sQA','email',scroll=True)
     dismiss_keyboard_if_visible('report')
+    raw=ui()
+    nodes=list(ET.fromstring(raw).iter('node'))
+    bars=[bounds(n) for n in nodes if n.get('resource-id')=='android:id/navigationBarBackground' and bounds(n)]
+    assert bars, 'No native navigation-bar bounds to verify report footer'
+    nav_top=min(b[1] for b in bars)
+    for label in ('Cancel','Submit Report'):
+        controls=[bounds(n) for n in nodes if n.get('package')==PACKAGE and n.get('clickable')=='true' and label in labels(n) and bounds(n)]
+        assert len(controls)==1, 'Ambiguous or missing footer control '+label
+        assert controls[0][3]<=nav_top, 'Report footer overlaps native navigation bar: '+label
+        print('PASS safe footer bounds '+label+' '+str(controls[0])+' navigation top '+str(nav_top),flush=True)
+    checkpoint('report-footer-safe')
     tap_visible_action('Submit Report')
     wait('Report Submitted',attempts=20)
     checkpoint('report-submitted')
@@ -353,6 +364,10 @@ def main():
 
 try:
     main()
+except Exception:
+    try: readback('diagnostic')
+    except Exception as err: print('Diagnostic readback unavailable:',type(err).__name__,file=sys.stderr)
+    raise
 finally:
     try:
         snap('terminal')

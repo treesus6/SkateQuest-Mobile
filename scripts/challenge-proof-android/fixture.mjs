@@ -32,6 +32,11 @@ if(stage==='seed'){
  assert.deepEqual(ok(await outsider.from('user_reports').select('id')),[]);
  const own=ok(await reporter.from('user_reports').select(fields));
  assert.deepEqual(own,rows);
+ if(stage==='diagnostic'){
+   await writeFile(join(evidence,'diagnostic.json'),JSON.stringify({stage,rows,unrelatedUserCanSeeReports:false},null,2));
+   console.log('Diagnostic real Auth readback row count '+rows.length+' statuses '+rows.map(r=>r.status).join(','));
+   process.exit(0);
+ }
  if(stage==='before')assert.equal(rows.length,0);
  else{
    assert.equal(rows.length,1);const row=rows[0];
