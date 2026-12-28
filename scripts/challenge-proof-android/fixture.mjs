@@ -34,7 +34,9 @@ if(step==='seed'){
   const makeUser=async(email,username)=>{
     const u=must('create synthetic Auth account',await admin.auth.admin.createUser({email,password,email_confirm:true})).user;
     must('seed profile',await admin.from('profiles').insert({id:u.id,username,display_name:username}));
-    must('seed user',await admin.from('users').insert({id:u.id}));
+    // Match deployed identity shape: auth.users + profiles, no legacy public.users row.
+    const legacy=must('check absence of legacy user',await admin.from('users').select('id').eq('id',u.id));
+    assert.equal(legacy.length,0,'profile-only fixture must not seed legacy identity');
     return u.id;
   };
   const skater=await makeUser(email,'sq_native_qa');
@@ -42,14 +44,14 @@ if(step==='seed'){
   const bounty=randomUUID(), challenge=randomUUID(), missionChallenge=randomUUID(), mission=randomUUID();
   must('seed official bounty',await admin.from('bounties').insert({id:bounty,created_by:other,trick_name:'Ollie',park_name:'Synthetic QA Park',description:'Synthetic native bounty QA only',status:'open',is_official:true,official_key:'native_qa_'+suffix,difficulty:'beginner'}));
   must('seed challenge',await admin.from('challenges').insert([
-    {id:challenge,title:'Native QA Ollie challenge',trick:'Ollie',challenge_type:'DAILY',challenger_id:skater,description:'Synthetic challenger upload only'},
-    {id:missionChallenge,title:'Native QA upload progress',trick:'Ollie',challenge_type:'DAILY',requirement_type:'upload_clip',challenger_id:other},
+    {id:challenge,title:'Native QA Ollie challenge',trick:'Ollie',challenge_type:'DAILY',challenger_id:null,description:'Synthetic public challenge upload only'},
+    {id:missionChallenge,title:'Native QA upload progress',trick:'Ollie',challenge_type:'DAILY',requirement_type:'upload_clip',challenger_id:null},
   ]));
   must('seed upload mission',await admin.from('user_missions').insert({id:mission,user_id:skater,challenge_id:missionChallenge,progress_target:100}));
   // No media inserts or RPC calls from seed/admin; subsequent writes must originate in the app.
   const data={email,password,skater,other,bounty,challenge,mission};
   await writeFile(fixtureFile,JSON.stringify(data),{mode:0o600,flag:'wx'});
-  console.log('Seeded synthetic accounts and proof targets (no media or submissions).');
+  console.log('Seeded profile-only synthetic Auth accounts and public proof targets (no legacy users, media or submissions).');
 }else{
   const data=JSON.parse(await readFile(fixtureFile,'utf8'));
   const c=await freshLogin(data);
