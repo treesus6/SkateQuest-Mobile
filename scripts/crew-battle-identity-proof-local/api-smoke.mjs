@@ -29,6 +29,8 @@ must('remove baseline synthetic battle',await admin.from('crew_battles').delete(
 execFileSync('psql',[process.env.DB_URL,'-X','--set=ON_ERROR_STOP=1','-f',fileURLToPath(new URL('./crew-battle-identity-proposal.sql',import.meta.url))],{stdio:'inherit'});
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const streams=[];
+// Existing diagnostic established that SUBSCRIBED precedes postgres_changes ok.
+// Await both signals before any test event, with bounded failure (never bypass).
 async function subscribe(client,label){
  const events=[]; const system=[];
  const ch=client.channel('crew-battles-live-'+label)
@@ -37,6 +39,12 @@ async function subscribe(client,label){
   .on('system',{},p=>{system.push({extension:p.extension,status:p.status});console.log('Realtime system signal',label,p.extension,p.status);});
  streams.push({client,ch,events,system,label});
  await new Promise((resolve,reject)=>{let timer=setTimeout(()=>reject(Error('Realtime subscription timeout '+label)),45000);ch.subscribe((s,e)=>{if(s==='SUBSCRIBED'){clearTimeout(timer);resolve();}else if(s==='CHANNEL_ERROR'||s==='TIMED_OUT'){clearTimeout(timer);reject(Error('Realtime subscription '+label+' '+s+' '+(e?.message||'')));}});});
+ const deadline=Date.now()+45000;
+ while(!system.some(p=>p.extension==='postgres_changes'&&p.status==='ok')){
+  if(Date.now()>=deadline)throw Error('Realtime replication readiness timeout '+label);
+  await sleep(100);
+ }
+ console.log('Realtime channel and postgres_changes ready',label);
  return events;
 }
 async function waitEvent(events,predicate,label){const end=Date.now()+45000;while(Date.now()<end){if(events.some(predicate))return;await sleep(200);}console.log('Realtime diagnostic',JSON.stringify(streams.map(s=>({label:s.label,system:s.system,events:s.events.map(e=>({table:e.table,eventType:e.eventType}))}))));
@@ -44,7 +52,19 @@ async function waitEvent(events,predicate,label){const end=Date.now()+45000;whil
 const getAll=client=>client.from('crew_battles').select('*,crew_a:crews!crew_battles_crew_a_id_fkey(id,name,total_xp),crew_b:crews!crew_battles_crew_b_id_fkey(id,name,total_xp),winner_crew:crews!crew_battles_winner_crew_id_fkey(id,name,total_xp)').order('created_at',{ascending:false});
 const ownVotes=(client,id)=>client.from('crew_battle_votes').select('battle_id,crew_voted').eq('user_id',id);
 try {
+ // Control is a separate, already visible synthetic row. It cannot satisfy the actual RPC event assertions.
+ const control=randomUUID();
+ must('seed known-visible control row',await admin.from('crew_battles').insert({id:control,crew_a_id:ca,crew_b_id:cb,trick_name:'QA control before',ends_at:new Date(Date.now()+3600000).toISOString(),status:'completed'}));
  const [ae,be]=await Promise.all([subscribe(a.c,'a'),subscribe(b.c,'b')]);
+ for(const [label,client] of [['A',a.c],['B',b.c]]){
+  const visible=must(label+' exact control REST read',await client.from('crew_battles').select('id,trick_name').eq('id',control).single());
+  assert.deepEqual(visible,{id:control,trick_name:'QA control before'});
+ }
+ must('emit post-ready control update',await admin.from('crew_battles').update({trick_name:'QA control after'}).eq('id',control).select('id').single());
+ const controlEvent=p=>p.table==='crew_battles'&&p.eventType==='UPDATE'&&p.new.id===control&&p.new.trick_name==='QA control after';
+ await Promise.all([waitEvent(ae,controlEvent,'A receives known-visible post-ready control'),waitEvent(be,controlEvent,'B receives known-visible post-ready control')]);
+ console.log('PASS: both authenticated clients REST-read exact control and receive its post-readiness Realtime update.');
+ must('remove control fixture',await admin.from('crew_battles').delete().eq('id',control));
  const battle=must('create battle',await create(a.c));assert(battle);
  // Read-back API independently before waiting for websocket delivery.
  let created=must('created battle readback before realtime',await getAll(b.c))[0];assert.equal(created.id,battle);assert.equal(created.created_by,a.id);console.log('PASS: repaired create confirmed by independent authenticated REST read.');
