@@ -30,20 +30,24 @@ execFileSync('psql',[process.env.DB_URL,'-X','--set=ON_ERROR_STOP=1','-f',fileUR
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const streams=[];
 async function subscribe(client,label){
- const events=[];
+ const events=[]; const system=[];
  const ch=client.channel('crew-battles-live-'+label)
   .on('postgres_changes',{event:'*',schema:'public',table:'crew_battles'},p=>events.push(p))
-  .on('postgres_changes',{event:'*',schema:'public',table:'crew_battle_votes'},p=>events.push(p));
- streams.push({client,ch,events});
+  .on('postgres_changes',{event:'*',schema:'public',table:'crew_battle_votes'},p=>events.push(p))
+  .on('system',{},p=>{system.push({extension:p.extension,status:p.status});console.log('Realtime system signal',label,p.extension,p.status);});
+ streams.push({client,ch,events,system,label});
  await new Promise((resolve,reject)=>{let timer=setTimeout(()=>reject(Error('Realtime subscription timeout '+label)),45000);ch.subscribe((s,e)=>{if(s==='SUBSCRIBED'){clearTimeout(timer);resolve();}else if(s==='CHANNEL_ERROR'||s==='TIMED_OUT'){clearTimeout(timer);reject(Error('Realtime subscription '+label+' '+s+' '+(e?.message||'')));}});});
  return events;
 }
-async function waitEvent(events,predicate,label){const end=Date.now()+45000;while(Date.now()<end){if(events.some(predicate))return;await sleep(200);}throw Error('Missing real Realtime event: '+label);}
+async function waitEvent(events,predicate,label){const end=Date.now()+45000;while(Date.now()<end){if(events.some(predicate))return;await sleep(200);}console.log('Realtime diagnostic',JSON.stringify(streams.map(s=>({label:s.label,system:s.system,events:s.events.map(e=>({table:e.table,eventType:e.eventType}))}))));
+ const publication=execFileSync('psql',[process.env.DB_URL,'-X','-At','--set=ON_ERROR_STOP=1','-c',"select tablename from pg_publication_tables where pubname='supabase_realtime' order by tablename; select plugin,active from pg_replication_slots;"],{encoding:'utf8'});console.log('Local publication / replication slots:',publication);throw Error('Missing real Realtime event: '+label);}
 const getAll=client=>client.from('crew_battles').select('*,crew_a:crews!crew_battles_crew_a_id_fkey(id,name,total_xp),crew_b:crews!crew_battles_crew_b_id_fkey(id,name,total_xp),winner_crew:crews!crew_battles_winner_crew_id_fkey(id,name,total_xp)').order('created_at',{ascending:false});
 const ownVotes=(client,id)=>client.from('crew_battle_votes').select('battle_id,crew_voted').eq('user_id',id);
 try {
  const [ae,be]=await Promise.all([subscribe(a.c,'a'),subscribe(b.c,'b')]);
  const battle=must('create battle',await create(a.c));assert(battle);
+ // Read-back API independently before waiting for websocket delivery.
+ let created=must('created battle readback before realtime',await getAll(b.c))[0];assert.equal(created.id,battle);assert.equal(created.created_by,a.id);console.log('PASS: repaired create confirmed by independent authenticated REST read.');
  await waitEvent(be,p=>p.table==='crew_battles'&&p.eventType==='INSERT'&&p.new.id===battle,'B sees A create');
  let [row]=must('other account embedded read',await getAll(b.c));assert.equal(row.created_by,a.id);assert.equal(row.crew_a.name,'QA A');assert.equal(row.crew_b.name,'QA B');
  deny('duplicate battle',await create(a.c),/already have an active battle/);
