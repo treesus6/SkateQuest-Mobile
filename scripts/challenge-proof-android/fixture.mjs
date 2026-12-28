@@ -21,40 +21,43 @@ async function login(a){
  const c=createClient(api.origin,process.env.ANON_KEY,opts);const session=ok(await c.auth.signInWithPassword({email:a.email,password:a.password}));assert.equal(session.user.id,a.id);return c;
 }
 if(stage==='seed'){
- const owner=await account('sq_native_owner'),peer=await account('sq_native_peer');
- owner.crew=randomUUID();owner.chat=randomUUID();
- ok(await admin.from('crews').insert({id:owner.crew,name:'Native QA Crew',description:'Synthetic crew',created_by:owner.id}));
- ok(await admin.from('conversations').insert({id:owner.chat,crew_id:owner.crew,type:'crew'}));
- ok(await admin.from('crew_members').insert({crew_id:owner.crew,user_id:owner.id}));
+ const owner=await account('sq_native_recruiter'),peer=await account('sq_native_redeemer');
  await writeFile(file,JSON.stringify({owner,peer}),{mode:0o600,flag:'wx'});
- console.log('Seeded two synthetic Auth identities, one crew/owner and chat; no invites.');
+ console.log('Seeded synthetic Auth accounts and profiles only; no referral codes or rewards.');
 }else{
  const state=JSON.parse(await readFile(file,'utf8')), {owner,peer}=state;
  const [a,b]=await Promise.all([login(owner),login(peer)]);
- const sort=rows=>rows.sort((x,y)=>x.user_id.localeCompare(y.user_id));
- const fields='user_id,role,profiles(username)';
- const members=sort(ok(await a.from('crew_members').select(fields).eq('crew_id',owner.crew)));
- const peerMembers=sort(ok(await b.from('crew_members').select(fields).eq('crew_id',owner.crew)));
- const crew=ok(await a.from('crews').select('id,member_count,created_by').eq('id',owner.crew).maybeSingle());
- const invites=ok(await a.from('crew_invites').select('id,inviter_id,invitee_id,status').eq('crew_id',owner.crew));
- const peerInvites=ok(await b.from('crew_invites').select('id,inviter_id,invitee_id,status').eq('crew_id',owner.crew));
- const chat=sort(ok(await admin.from('conversation_members').select('user_id').eq('conversation_id',owner.chat)));
+ if(stage==='redeem'){
+   const result=ok(await b.rpc('apply_referral_code',{p_code:'NATIVEQA55',p_user_id:peer.id}));
+   assert.equal(result.success,true);
+   console.log('Authenticated local API redemption by peer (not Android signup UI).');
+ }
+ const fields='id,referrer_id,referred_id,code,claimed';
+ const codes=ok(await a.from('referrals').select(fields));
+ const peerCodes=ok(await b.from('referrals').select(fields));
+ const stats=ok(await a.rpc('get_referral_stats',{p_user_id:owner.id}));
+ const xpA=ok(await a.from('profiles').select('xp,level').eq('id',owner.id).single());
+ const xpB=ok(await b.from('profiles').select('xp,level').eq('id',peer.id).single());
+ const ledgerA=ok(await a.from('xp_reward_ledger').select('reward_key,source,xp_amount,applied_at'));
+ const ledgerB=ok(await b.from('xp_reward_ledger').select('reward_key,source,xp_amount,applied_at'));
  if(stage!=='diagnostic'){
-   assert.deepEqual(members,peerMembers);assert.deepEqual(invites,peerInvites);
-   if(stage==='solo-left'){
-     assert.equal(crew,null);assert.deepEqual(members,[]);assert.deepEqual(chat,[]);assert.deepEqual(invites,[]);
-   }else{
-     assert.equal(crew.created_by,owner.id);
-     const joined=['joined','relaunch','owner-guard'].includes(stage);
-     assert.equal(crew.member_count,joined?2:1);
-     assert.equal(members.length,crew.member_count);
-     assert.deepEqual(members.find(m=>m.user_id===owner.id),{user_id:owner.id,role:'owner',profiles:{username:owner.username}});
-     if(joined)assert.deepEqual(members.find(m=>m.user_id===peer.id),{user_id:peer.id,role:'member',profiles:{username:peer.username}});
-     assert.deepEqual(chat.map(x=>x.user_id),members.map(x=>x.user_id));
-     if(stage==='before')assert.deepEqual(invites,[]);
-     else {assert.equal(invites.length,1);assert.equal(invites[0].inviter_id,owner.id);assert.equal(invites[0].invitee_id,peer.id);assert.equal(invites[0].status,stage==='invited'?'pending':'accepted');}
+   const claimed=['redeem','relaunch','peer-home'].includes(stage);
+   if(stage==='before')assert.deepEqual(codes,[]);
+   else {
+     assert.equal(codes.length,1);assert.equal(codes[0].code,'NATIVEQA55');
+     assert.equal(codes[0].referrer_id,owner.id);assert.equal(codes[0].claimed,claimed);
+     assert.equal(codes[0].referred_id,claimed?peer.id:null);
+   }
+   assert.deepEqual(peerCodes,claimed?codes:[]);
+   assert.deepEqual(stats,{total:stage==='before'?0:1,claimed:claimed?1:0});
+   assert.equal(xpA.xp,claimed?500:0);assert.equal(xpB.xp,claimed?250:0);
+   assert.equal(ledgerA.length,claimed?1:0);assert.equal(ledgerB.length,claimed?1:0);
+   if(claimed){
+     assert.equal(ledgerA[0].reward_key,'referral:'+codes[0].id+':recruiter');assert.equal(ledgerA[0].xp_amount,500);
+     assert.equal(ledgerB[0].reward_key,'referral:'+codes[0].id+':new_user');assert.equal(ledgerB[0].xp_amount,250);
+     assert.ok(ledgerA[0].applied_at&&ledgerB[0].applied_at);
    }
  }
- await writeFile(join(evidence,stage+'.json'),JSON.stringify({stage,crew,members,peerMembers,invites,peerInvites,chat},null,2));
- console.log('PASS separate real Auth crew readback '+stage+' member count '+members.length);
+ await writeFile(join(evidence,stage+'.json'),JSON.stringify({stage,codes,peerCodes,stats,xpA,xpB,ledgerA,ledgerB},null,2));
+ console.log('PASS separate real Auth referral readback '+stage+' code count '+codes.length);
 }

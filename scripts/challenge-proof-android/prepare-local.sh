@@ -47,9 +47,11 @@ JS
    psql "$DB_URL" -X --set=ON_ERROR_STOP=1 --single-transaction -f "$HERE/presence-overlay.sql" -f "$HERE/presence-migration.sql" -f "$HERE/spot-read-policy-proposal.sql"
    psql "$DB_URL" -X --set=ON_ERROR_STOP=1 --single-transaction -f "$HERE/crew-overlay.sql" -f "$HERE/crew-chat-sync.sql"
    psql "$DB_URL" -X --set=ON_ERROR_STOP=1 -f "$HERE/crew-create-count.sql" -f "$HERE/crew-invites.sql" -f "$HERE/crew-role.sql" -f "$HERE/crew-owner-policy.sql"
+   psql "$DB_URL" -X --set=ON_ERROR_STOP=1 --single-transaction -f "$HERE/referral-overlay.sql"
+   psql "$DB_URL" -X --set=ON_ERROR_STOP=1 -f "$HERE/referral-ledger-proposal.sql"
    for attempt in {1..30}; do
-     if curl -fsS -o /dev/null "$API_URL/rest/v1/crew_members?select=role&limit=1" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $SERVICE_ROLE_KEY"; then break; fi
-     if [[ "$attempt" == 30 ]]; then echo 'Local crew schema not visible' >&2; exit 3; fi
+     if curl -fsS -o /dev/null "$API_URL/rest/v1/referrals?select=id&limit=1" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $SERVICE_ROLE_KEY"; then break; fi
+     if [[ "$attempt" == 30 ]]; then echo 'Local referral schema not visible' >&2; exit 3; fi
      sleep 1
    done
    export CHECKOUT="${GITHUB_WORKSPACE:?}" FIXTURE_STATE="$dir/fixture.json"
