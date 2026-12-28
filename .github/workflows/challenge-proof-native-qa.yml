@@ -1,6 +1,6 @@
 # Copy directory under scripts/challenge-proof-android in approved QA-only branch.
 # Manual only; no Play upload or OTA publishing.
-name: Android challenge proof real-local QA
+name: Android live skating real-local QA
 on:
   push:
     branches: [qa/challenge-native-real-local-20261225]
@@ -48,7 +48,7 @@ jobs:
         run: bash scripts/challenge-proof-android/prepare-local.sh seed
       - name: Enable KVM
         run: test -e /dev/kvm && sudo chmod 666 /dev/kvm
-      - name: Run ordinary Android sign-in, picker and proof submissions
+      - name: Run two-account Android live skating and readbacks
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -62,7 +62,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: challenge-proof-native-QA-evidence
+          name: live-skating-native-QA-evidence
           path: /tmp/skq-proof-android-evidence/
           if-no-files-found: warn
           retention-days: 7

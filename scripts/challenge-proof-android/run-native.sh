@@ -12,6 +12,6 @@ cp /tmp/skq-proof-apk.sha256 /tmp/skq-proof-signer.txt /tmp/skq-proof-android-ma
 # Verify stable local key; no real account credentials are logged.
 test "$ANON_KEY" = "$(cat "$dir/public-anon-key")"
 bash "$HERE/build-hierarchy-probe.sh"
-echo '::notice title=Android moderation QA::Exact #485 report/profile/queue; not challenge proof.'
-if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then echo '## Android profile report and moderation QA (synthetic local backend)' >> "$GITHUB_STEP_SUMMARY"; fi
+echo '::notice title=Android live skating QA::Exact #480 Home and Live Check-In; no challenge proof.'
+if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then echo '## Android location-free skating QA (synthetic local backend)' >> "$GITHUB_STEP_SUMMARY"; fi
 python3 "$HERE/ui.py"

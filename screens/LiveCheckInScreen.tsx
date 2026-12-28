@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -17,16 +17,8 @@ import { supabase } from '../lib/supabase';
 import { spotsService } from '../lib/spotsService';
 import { getVerifiedCoordinates, VerifiedCoordinates } from '../lib/verifiedLocation';
 import { useAuthStore } from '../stores/useAuthStore';
-
-interface CheckIn {
-  id: string;
-  user_id: string;
-  park_name: string;
-  message: string | null;
-  created_at: string;
-  expires_at: string | null;
-  profiles: { username: string } | null;
-}
+import { liveSkatingService, CruisingPresence, LiveSkater } from '../lib/liveSkatingService';
+import { Logger } from '../lib/logger';
 
 interface NearbySpot {
   id: string;
@@ -38,7 +30,13 @@ interface NearbySpot {
 
 export default function LiveCheckInScreen() {
   const { user } = useAuthStore();
-  const [checkins, setCheckins] = useState<CheckIn[]>([]);
+  const [checkins, setCheckins] = useState<LiveSkater[]>([]);
+  const [ownCruising, setOwnCruising] = useState<CruisingPresence | null>(null);
+  const [cruiseBusy, setCruiseBusy] = useState(false);
+  const [feedError, setFeedError] = useState('');
+  const [statusText, setStatusText] = useState('');
+  const [statusError, setStatusError] = useState(false);
+  const requestId = useRef(0);
   const [nearbySpots, setNearbySpots] = useState<NearbySpot[]>([]);
   const [selectedSpotId, setSelectedSpotId] = useState('');
   const [verifiedPosition, setVerifiedPosition] = useState<VerifiedCoordinates | null>(null);
@@ -47,22 +45,73 @@ export default function LiveCheckInScreen() {
   const [locating, setLocating] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
+  const loadCheckins = useCallback(async () => {
+    const userId = user?.id;
+    if (!userId) return;
+    const request = ++requestId.current;
+    try {
+      const [active, own] = await Promise.all([
+        liveSkatingService.getActive(),
+        liveSkatingService.getOwn(userId),
+      ]);
+      if (request !== requestId.current || useAuthStore.getState().user?.id !== userId) return;
+      setCheckins(active);
+      setOwnCruising(own);
+      setFeedError('');
+    } catch (error) {
+      Logger.error('Live skating status failed to load', error);
+      if (request === requestId.current && useAuthStore.getState().user?.id === userId) {
+        setFeedError('Could not refresh the live scene. Pull down to retry.');
+      }
+    } finally {
+      if (request === requestId.current) setRefreshing(false);
+    }
+  }, [user?.id]);
+
   useEffect(() => {
+    setCheckins([]);
+    setOwnCruising(null);
+    setFeedError('');
+    setStatusText('');
+    setStatusError(false);
     void loadCheckins();
     const interval = setInterval(() => void loadCheckins(), 30000);
-    return () => clearInterval(interval);
-  }, []);
+    return () => {
+      requestId.current++;
+      clearInterval(interval);
+    };
+  }, [loadCheckins]);
 
-  const loadCheckins = async () => {
-    const { data, error } = await supabase
-      .from('live_checkins')
-      .select('id,user_id,park_name,message,created_at,expires_at,profiles(username)')
-      .gt('expires_at', new Date().toISOString())
-      .order('created_at', { ascending: false })
-      .limit(50);
-    if (error) console.error('Live check-ins failed to load', error);
-    setCheckins((data || []) as unknown as CheckIn[]);
-    setRefreshing(false);
+  const toggleCruising = async () => {
+    if (!user?.id || loading || cruiseBusy) return;
+    const userId = user.id;
+    const stopping = !!ownCruising;
+    setCruiseBusy(true);
+    setStatusText('');
+    setStatusError(false);
+    try {
+      if (stopping) {
+        await liveSkatingService.stop(userId);
+        if (useAuthStore.getState().user?.id !== userId) return;
+        setOwnCruising(null);
+        setStatusText('Your skating status is off.');
+      } else {
+        const status = await liveSkatingService.start(userId);
+        if (useAuthStore.getState().user?.id !== userId) return;
+        setOwnCruising(status);
+        setStatusText('You are skating now! Your location is not shared.');
+      }
+      await loadCheckins();
+    } catch (error) {
+      Logger.error('Could not update location-free skating status', error);
+      if (useAuthStore.getState().user?.id === userId) {
+        setStatusError(true);
+        setStatusText('Could not confirm your skating status. Refresh and try again.');
+        await loadCheckins();
+      }
+    } finally {
+      setCruiseBusy(false);
+    }
   };
 
   const findNearbySpots = async () => {
@@ -82,7 +131,8 @@ export default function LiveCheckInScreen() {
       setNearbySpots(spots);
       setSelectedSpotId(current => (spots.some(spot => spot.id === current) ? current : spots[0]?.id || ''));
       if (!spots.length) {
-        Alert.alert('No nearby SkateQuest spots', 'Add the real spot to the map first, then come back to check in.');
+        setStatusError(false);
+        setStatusText('No mapped spots nearby. Use “I’m skating now” above to share your status anywhere.');
       }
     } catch (error: any) {
       Alert.alert('Location unavailable', error?.message || 'Could not verify your location.');
@@ -96,6 +146,7 @@ export default function LiveCheckInScreen() {
       Alert.alert('Sign in required', 'Sign in before checking in.');
       return;
     }
+    if (cruiseBusy || loading) return;
     if (!selectedSpotId || !verifiedPosition) {
       Alert.alert('Choose a real nearby spot', 'Use your location first, then choose the spot where you are skating.');
       return;
@@ -134,7 +185,7 @@ export default function LiveCheckInScreen() {
   };
 
   const activeParks = useMemo(
-    () => new Set(checkins.map(item => item.park_name.trim().toLowerCase())).size,
+    () => new Set(checkins.filter(item => item.mode === 'spot' && item.park_name).map(item => item.park_name!.trim().toLowerCase())).size,
     [checkins]
   );
 
@@ -160,13 +211,40 @@ export default function LiveCheckInScreen() {
             <View style={s.hero}>
               <View style={s.kickerRow}><Radio size={14} color="#4ADE80" /><Text style={s.kicker}>LIVE SCENE</Text></View>
               <Text style={s.title}>Who's skating now</Text>
-              <Text style={s.sub}>GPS-verified check-ins from real SkateQuest spots.</Text>
+              <Text style={s.sub}>See who's out skating, whether they're cruising or checked in at a real spot.</Text>
 
               <View style={s.statsRow}>
                 <View style={s.stat}><Users size={19} color="#D2673D" /><Text style={s.statValue}>{checkins.length}</Text><Text style={s.statLabel}>SKATERS</Text></View>
                 <View style={s.stat}><MapPin size={19} color="#D2673D" /><Text style={s.statValue}>{activeParks}</Text><Text style={s.statLabel}>SPOTS</Text></View>
-                <View style={[s.stat, { borderRightWidth: 0 }]}><Clock3 size={19} color="#D2673D" /><Text style={s.statValue}>4h</Text><Text style={s.statLabel}>WINDOW</Text></View>
+                <View style={[s.stat, { borderRightWidth: 0 }]}><Clock3 size={19} color="#D2673D" /><Text style={s.statValue}>{checkins.filter(item => item.mode === 'cruising').length}</Text><Text style={s.statLabel}>CRUISING</Text></View>
               </View>
+            </View>
+
+            <View style={s.checkinCard}>
+              <View style={s.formHeader}>
+                <View style={s.cardBody}>
+                  <Text style={s.formKicker}>SKATE ANYWHERE</Text>
+                  <Text style={s.formTitle}>Just out skating?</Text>
+                </View>
+                <Radio size={22} color="#4ADE80" />
+              </View>
+              <TouchableOpacity
+                accessibilityRole="button"
+                style={[s.btn, (loading || cruiseBusy || !user) && s.btnDis, ownCruising && s.activeCruiseButton]}
+                onPress={() => void toggleCruising()}
+                disabled={loading || cruiseBusy || !user}
+              >
+                {cruiseBusy ? <ActivityIndicator size="small" color="#fff" /> : <Radio size={17} color="#fff" />}
+                <Text style={s.btnTxt}>{cruiseBusy ? 'Updating…' : ownCruising ? 'End skating status' : "I'm skating now"}</Text>
+              </TouchableOpacity>
+              <Text style={s.verifyNote}>
+                {ownCruising
+                  ? 'Your location-free status is active for up to one hour. End it whenever you stop.'
+                  : 'No GPS or saved spot needed. Shares only your skating status for one hour, subject to your profile privacy. No verified-spot XP.'}
+              </Text>
+              {statusText ? (
+                <Text accessibilityLiveRegion="polite" style={[s.statusText, statusError && s.errorText]}>{statusText}</Text>
+              ) : null}
             </View>
 
             <View style={s.checkinCard}>
@@ -175,7 +253,7 @@ export default function LiveCheckInScreen() {
                 <ShieldCheck size={21} color="#4ADE80" />
               </View>
 
-              <TouchableOpacity style={s.locationButton} onPress={() => void findNearbySpots()} disabled={locating || loading}>
+              <TouchableOpacity style={s.locationButton} onPress={() => void findNearbySpots()} disabled={locating || loading || cruiseBusy}>
                 {locating ? <ActivityIndicator size="small" color="#D2673D" /> : <Crosshair size={18} color="#D2673D" />}
                 <Text style={s.locationButtonText}>{locating ? 'Finding real spots…' : 'Use my location'}</Text>
               </TouchableOpacity>
@@ -204,9 +282,9 @@ export default function LiveCheckInScreen() {
                 multiline
               />
               <TouchableOpacity
-                style={[s.btn, (!selectedSpotId || loading) && s.btnDis]}
+                style={[s.btn, (!selectedSpotId || loading || cruiseBusy) && s.btnDis]}
                 onPress={() => void checkIn()}
-                disabled={!selectedSpotId || loading}
+                disabled={!selectedSpotId || loading || cruiseBusy}
               >
                 {loading ? <ActivityIndicator size="small" color="#fff" /> : <Send size={17} color="#fff" />}
                 <Text style={s.btnTxt}>{loading ? 'Verifying…' : "I'm skating here"}</Text>
@@ -215,6 +293,7 @@ export default function LiveCheckInScreen() {
             </View>
 
             <View style={s.sectionHeader}><Text style={s.sectionTitle}>Live right now</Text><Text style={s.sectionMeta}>refreshes automatically</Text></View>
+            {feedError ? <Text accessibilityLiveRegion="polite" style={s.errorText}>{feedError}</Text> : null}
           </>
         }
         renderItem={({ item, index }) => (
@@ -222,7 +301,10 @@ export default function LiveCheckInScreen() {
             <View style={s.avatar}><Text style={s.avatarText}>{(item.profiles?.username || 'S').slice(0, 1).toUpperCase()}</Text></View>
             <View style={s.cardBody}>
               <View style={s.cardTop}><Text style={s.username}>@{item.profiles?.username || 'skater'}</Text><View style={s.timeRow}><View style={s.liveDot} /><Text style={s.time}>{timeAgo(item.created_at)}</Text></View></View>
-              <View style={s.parkRow}><MapPin size={14} color="#D2673D" /><Text style={s.parkName}>{item.park_name}</Text></View>
+              <View style={s.parkRow}>
+                {item.mode === 'cruising' ? <Radio size={14} color="#D2673D" /> : <MapPin size={14} color="#D2673D" />}
+                <Text style={s.parkName}>{item.mode === 'cruising' ? 'Out skating · location not shared' : item.park_name || 'Verified spot'}</Text>
+              </View>
               {item.message ? <Text style={s.msg}>{item.message}</Text> : null}
             </View>
           </View>
@@ -230,8 +312,8 @@ export default function LiveCheckInScreen() {
         ListEmptyComponent={
           <View style={s.empty}>
             <Radio size={42} color="#D2673D" />
-            <Text style={s.emptyTitle}>The scene is quiet</Text>
-            <Text style={s.emptyText}>Nobody is GPS-verified at a spot right now. Be the first skater to light it up.</Text>
+            <Text style={s.emptyTitle}>{feedError ? 'Live scene unavailable' : 'The scene is quiet'}</Text>
+            <Text style={s.emptyText}>{feedError ? 'Pull down to retry.' : 'Nobody is sharing a skating status right now. Be the first to get out there.'}</Text>
           </View>
         }
       />
@@ -266,6 +348,9 @@ const s = StyleSheet.create({
   messageInput: { minHeight: 58, textAlignVertical: 'top' },
   btn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: '#D2673D', padding: 14, borderRadius: 13 },
   btnDis: { opacity: 0.45 },
+  activeCruiseButton: { backgroundColor: '#285D47' },
+  statusText: { marginTop: 10, color: '#4ADE80', fontSize: 12, lineHeight: 17, fontWeight: '700' },
+  errorText: { color: '#FCA5A5', fontSize: 12, lineHeight: 17 },
   btnTxt: { color: '#fff', fontWeight: '900', fontSize: 14 },
   verifyNote: { color: '#697382', fontSize: 10, lineHeight: 15, marginTop: 8 },
   sectionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 7, marginBottom: 1 },

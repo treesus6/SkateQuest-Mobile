@@ -21,33 +21,31 @@ async function login(a){
  const c=createClient(api.origin,process.env.ANON_KEY,opts);const session=ok(await c.auth.signInWithPassword({email:a.email,password:a.password}));assert.equal(session.user.id,a.id);return c;
 }
 if(stage==='seed'){
- const reporter=await account('sq_native_qa'),target=await account('sq_native_target'),moderator=await account('sq_native_mod','admin'),outsider=await account('sq_native_outsider');
- await writeFile(file,JSON.stringify({reporter,target,moderator,outsider}),{mode:0o600,flag:'wx'});
- console.log('Seeded only synthetic profiles and Auth identities. No reports or review mutations.');
+ const skater=await account('sq_native_skater'),peer=await account('sq_native_peer');
+ await writeFile(file,JSON.stringify({skater,peer}),{mode:0o600,flag:'wx'});
+ console.log('Seeded two synthetic public profiles only. No skating status or rewards.');
 }else{
  const state=JSON.parse(await readFile(file,'utf8'));
- const [reporter,mod,outsider]=await Promise.all([login(state.reporter),login(state.moderator),login(state.outsider)]);
- const fields='id,reporter_id,reported_user_id,report_type,reason,context,context_id,status,moderator_id,reviewed_at,moderator_notes';
- const rows=ok(await mod.from('user_reports').select(fields));
- assert.deepEqual(ok(await outsider.from('user_reports').select('id')),[]);
- const own=ok(await reporter.from('user_reports').select(fields));
- assert.deepEqual(own,rows);
- if(stage==='diagnostic'){
-   await writeFile(join(evidence,'diagnostic.json'),JSON.stringify({stage,rows,unrelatedUserCanSeeReports:false},null,2));
-   console.log('Diagnostic real Auth readback row count '+rows.length+' statuses '+rows.map(r=>r.status).join(','));
-   process.exit(0);
- }
- if(stage==='before')assert.equal(rows.length,0);
- else{
-   assert.equal(rows.length,1);const row=rows[0];
-   assert.equal(row.reporter_id,state.reporter.id);assert.equal(row.reported_user_id,state.target.id);
-   assert.equal(row.context,'profile');assert.equal(row.context_id,state.target.id);assert.equal(row.reason,'Synthetic moderation QA');
-   assert.equal(row.report_type,'abuse');
-   if(stage==='after-report'){assert.equal(row.status,'pending');assert.equal(row.moderator_id,null);assert.equal(row.reviewed_at,null);}
-   else if(stage==='after-review'||stage==='after-restart'){assert.equal(row.status,'reviewed');assert.equal(row.moderator_id,state.moderator.id);assert.ok(row.reviewed_at);}
+ const [a,b]=await Promise.all([login(state.skater),login(state.peer)]);
+ const fields='user_id,started_at,expires_at,profiles(username,avatar_url)';
+ const own=ok(await a.from('skating_now').select(fields));
+ const peer=ok(await b.from('skating_now').select(fields));
+ const spot=ok(await a.from('live_checkins').select('id'));
+ const peerSpot=ok(await b.from('live_checkins').select('id'));
+ const rewards=ok(await a.from('xp_reward_ledger').select('id'));
+ const profile=ok(await a.from('profiles').select('xp,parks_visited').eq('id',state.skater.id).single());
+ if(stage!=='diagnostic'){
+   assert.deepEqual(spot,[]);assert.deepEqual(peerSpot,[]);assert.deepEqual(rewards,[]);
+   assert.deepEqual(profile,{xp:0,parks_visited:0});
+   assert.deepEqual(own,peer);
+   if(['started','relaunch','peer-visible'].includes(stage)){
+     assert.equal(own.length,1);assert.equal(own[0].user_id,state.skater.id);
+     assert.equal(own[0].profiles.username,state.skater.username);
+     assert.equal(Date.parse(own[0].expires_at)-Date.parse(own[0].started_at),3600000);
+     assert.ok(Date.parse(own[0].expires_at)>Date.now());
+   }else if(['before','stopped','peer-cleared'].includes(stage)) assert.deepEqual(own,[]);
    else throw Error('Unknown stage');
-   assert.equal(row.moderator_notes,null);
  }
- await writeFile(join(evidence,stage+'.json'),JSON.stringify({stage,rows,unrelatedUserCanSeeReports:false},null,2));
- console.log('PASS fresh Auth readback '+stage+' (ordinary unrelated user denied)');
+ await writeFile(join(evidence,stage+'.json'),JSON.stringify({stage,own,peer,spot,peerSpot,rewards,profile},null,2));
+ console.log('PASS separate real Auth readback '+stage+' row count '+own.length);
 }
