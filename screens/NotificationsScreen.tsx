@@ -11,11 +11,11 @@ import {
 } from 'react-native';
 import { Bell, Trash2, Check, Inbox, CheckCheck } from 'lucide-react-native';
 import { useAuthStore } from '../stores/useAuthStore';
-import { useNotificationStore } from '../stores/useNotificationStore';
+import { useNotificationStore, type Notification } from '../stores/useNotificationStore';
 import { Logger } from '../lib/logger';
 
 interface NotificationItemProps {
-  notification: any;
+  notification: Notification;
   onMarkAsRead: (id: string) => void;
   onDelete: (id: string) => void;
 }
@@ -32,7 +32,7 @@ function NotificationItem({ notification, onMarkAsRead, onDelete }: Notification
   };
 
   const color = typeColors[notification.type] || '#7B8493';
-  const isRead = !!notification.read_at;
+  const isRead = notification.read === true;
   const createdDate = new Date(notification.created_at);
   const diff = Date.now() - createdDate.getTime();
   const minutes = Math.floor(diff / 60000);
@@ -74,31 +74,36 @@ export default function NotificationsScreen() {
   const { user } = useAuthStore();
   const { notifications, unreadCount, loading, refreshNotifications, markAsRead, deleteNotification, markAllAsRead } = useNotificationStore();
   const [refreshing, setRefreshing] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   useEffect(() => {
     if (!user?.id) return;
-    refreshNotifications(user.id).catch(error => Logger.error('Failed to refresh notifications', error));
+    refreshNotifications(user.id).then(() => setErrorMessage(null)).catch(error => {
+      Logger.error('Failed to refresh notifications', error);
+      setErrorMessage('Could not load notifications. Try refreshing.');
+    });
   }, [user?.id, refreshNotifications]);
 
   const handleRefresh = useCallback(async () => {
     if (!user?.id) return;
     setRefreshing(true);
-    try { await refreshNotifications(user.id); }
-    catch (error) { Logger.error('Failed to refresh notifications', error); }
+    try { await refreshNotifications(user.id); setErrorMessage(null); }
+    catch (error) { Logger.error('Failed to refresh notifications', error); setErrorMessage('Could not load notifications. Try refreshing.'); }
     finally { setRefreshing(false); }
   }, [user?.id, refreshNotifications]);
 
   const handleMarkAsRead = useCallback(async (id: string) => {
-    try { await markAsRead(id); } catch (error) { Logger.error('Failed to mark notification as read', error); }
+    try { await markAsRead(id); setErrorMessage(null); } catch (error) { Logger.error('Failed to mark notification as read', error); setErrorMessage('Could not mark notification as read. Try again.'); }
   }, [markAsRead]);
 
   const handleDelete = useCallback(async (id: string) => {
-    try { await deleteNotification(id); } catch (error) { Logger.error('Failed to delete notification', error); }
-  }, [deleteNotification]);
+    if (!user?.id) return;
+    try { await deleteNotification(id, user.id); setErrorMessage(null); } catch (error) { Logger.error('Failed to delete notification', error); setErrorMessage('Could not delete notification. Try again.'); }
+  }, [deleteNotification, user?.id]);
 
   const handleMarkAllAsRead = useCallback(async () => {
     if (!user?.id || unreadCount === 0) return;
-    try { await markAllAsRead(user.id); } catch (error) { Logger.error('Failed to mark all as read', error); }
+    try { await markAllAsRead(user.id); setErrorMessage(null); } catch (error) { Logger.error('Failed to mark all as read', error); setErrorMessage('Could not mark all notifications as read. Try again.'); }
   }, [user?.id, unreadCount, markAllAsRead]);
 
   return (
@@ -135,9 +140,15 @@ export default function NotificationsScreen() {
         </View>
       </View>
 
+      {errorMessage ? (
+        <TouchableOpacity onPress={handleRefresh} className="px-5 py-3" accessibilityRole="button">
+          <Text className="text-[#FCA5A5]">{errorMessage}</Text>
+          <Text className="text-[#7DD3FC] mt-1">Refresh</Text>
+        </TouchableOpacity>
+      ) : null}
       {loading && !refreshing ? (
         <View className="flex-1 items-center justify-center"><ActivityIndicator size="large" color="#D2673D" /></View>
-      ) : notifications.length === 0 ? (
+      ) : notifications.length === 0 && errorMessage ? null : notifications.length === 0 ? (
         <View className="flex-1 items-center justify-center px-8">
           <View className="w-16 h-16 rounded-2xl bg-[#10151D] border border-[#252D39] items-center justify-center">
             <Bell size={28} color="#596271" />

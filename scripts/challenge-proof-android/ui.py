@@ -229,7 +229,7 @@ def checkpoint(label):
     snap(label)
 
 def readback(stage):
-    # This script is read-only after setup. All actual media/proof writes are Android UI.
+    # Only seed-more creates disposable notifications; observations use fresh API login.
     subprocess.run(['node',str(HERE/'fixture.mjs'),stage],check=True,timeout=90)
 
 def login():
@@ -309,107 +309,19 @@ def tap_visible_action(label, scroll=False, attempts=15):
         time.sleep(0.7)
     raise AssertionError('No tappable visible action: '+label)
 
-def stage_video():
-    # Fresh emulator; one and only one synthetic Movie file is created.
-    # This is a real Android MediaStore object, not an app-injected file path.
-    adb('shell','mkdir','-p','/sdcard/Movies')
-    adb('push',str(SOURCE),VIDEO_PATH)
-    adb('shell','am','broadcast','-a','android.intent.action.MEDIA_SCANNER_SCAN_FILE','-d','file://'+VIDEO_PATH)
-    for _ in range(20):
-        try:
-            entries=adb('shell','content','query','--uri','content://media/external/video/media','--projection','_id:_display_name')
-            if VIDEO_NAME in entries:
-                rows=[l for l in entries.splitlines() if l.startswith('Row:')]
-                assert len(rows)==1 and VIDEO_NAME in rows[0], 'MediaStore must contain only our one synthetic video'
-                (EVIDENCE/'mediastore.txt').write_text(entries)
-                return
-        except subprocess.SubprocessError:
-            pass
+
+def wait_no_action(label):
+    for _ in range(25):
+        nodes=list(ET.fromstring(ui()).iter('node'))
+        if not any(n.get('package')==PACKAGE and any(x.casefold()==label.casefold() for x in labels(n)) for n in nodes):
+            return
         time.sleep(1)
-    raise AssertionError('Synthetic video not confirmed in emulator MediaStore')
+    raise AssertionError('Read action remains visible')
 
-def is_picker_package(pkg):
-    # Android system Photo Picker and DocumentsUI variants across AOSP/Google APIs.
-    return bool(pkg and (
-        pkg in ('com.android.documentsui','com.google.android.documentsui','com.android.providers.media.module','com.google.android.providers.media.module','com.android.providers.media','com.google.android.providers.media','com.android.photopicker','com.google.android.photopicker')
-        or 'photopicker' in pkg
-    ))
-
-def picker_video():
-    for attempt in range(24):
-        try:
-            root=ET.fromstring(ui())
-            nodes=list(root.iter('node'))
-            par={ch:p for p in root.iter() for ch in p}
-            candidates={}
-            for n in nodes:
-                if not is_picker_package(n.get('package')) or not bounds(n):
-                    continue
-                ls=' '.join(labels(n))
-                name_match=VIDEO_NAME.casefold() in ls.casefold() or 'sqnativeproofqa' in ls.casefold()
-                # Current picker accessibility commonly labels the actual media
-                # grid item "Video, [date], 0:01". Do not tap generic Videos tabs.
-                explicit_clip=bool(re.search(r'\bvideo\b.*\b(?:0:0?1|00:01|1 second)\b',ls,re.I))
-                thumbnail=n.get('resource-id','').split('/')[-1] in ('icon_thumbnail','media_thumbnail','thumbnail')
-                # Avoid selecting generic headings or tabs; a unique thumbnail
-                # is valid evidence because MediaStore contains exactly one item.
-                if not (name_match or explicit_clip or thumbnail): continue
-                cur=n
-                while cur is not None and is_picker_package(cur.get('package')):
-                    if cur.get('clickable')=='true' and cur.get('enabled')=='true' and bounds(cur):
-                        candidates[bounds(cur)]=cur
-                        break
-                    cur=par.get(cur)
-            if len(candidates)==1:
-                checkpoint('picker-one-video-'+str(attempt))
-                tap_node(next(iter(candidates.values())))
-                return
-            if len(candidates)>1: raise AssertionError('Ambiguous picker (more than one candidate video)')
-        except (ET.ParseError,subprocess.SubprocessError):
-            pass
-        time.sleep(0.8)
-    raise AssertionError('Android picker did not expose the one MediaStore fixture clip semantically; inspect terminal evidence')
-
-def wait_preview():
-    # Some Android pickers return automatically; others present a confirm button.
-    # Confirm only an explicitly visible action in a known picker package after selecting the file.
-    for attempt in range(22):
-        try:
-            root=ET.fromstring(ui())
-            nodes=list(root.iter('node'))
-            if any(n.get('package')==PACKAGE and 'Preview' in labels(n) for n in nodes):
-                return
-            choices={}
-            for n in nodes:
-                if is_picker_package(n.get('package')) and n.get('enabled')=='true' and n.get('clickable')=='true' and bounds(n):
-                    if any(re.fullmatch(r'(?:add|select|done|use video|continue|add\s*\(1\)|select\s*\(1\))',x,re.I) for x in labels(n)):
-                        choices[bounds(n)]=n
-            if len(choices)==1:
-                tap_node(next(iter(choices.values())))
-            if len(choices)>1: raise AssertionError('Ambiguous Android picker confirmation')
-        except (ET.ParseError,subprocess.SubprocessError):
-            pass
-        time.sleep(0.8)
-    raise AssertionError('Picker never returned to native upload Preview')
-
-def upload(kind):
-    assert kind in ('Bounty','Challenge')
-    wait('Upload Media',attempts=15)
-    wait('Choose Media Type')
-    wait('This is proof for a real skate challenge, so a video clip is required.')
-    checkpoint(kind.lower()+'-upload-screen')
-    tap_visible_action('Video from Gallery')
-    picker_video()
-    wait_preview()
-    wait('Ollie',attempts=10)
-    checkpoint(kind.lower()+'-preview')
-    tap_visible_action('Submit '+kind+' Proof',scroll=True)
-    success=kind+' proof uploaded and sent to the Judge’s Booth. '+kind+' XP is awarded only after community approval.'
-    # Error dialog or deprecation is not a success. Actual read-back is mandatory.
-    wait(success,attempts=40)
-    checkpoint(kind.lower()+'-success')
-    readback('after-'+kind.lower())
-    tap('OK',kind='dialog',attempts=5)
+def inbox():
+    launch_foreground('notifications')
+    wait('ACTIVITY INBOX',attempts=20)
+    wait('Notifications',attempts=20)
 
 def main():
     assert_boot_ready()
@@ -418,38 +330,56 @@ def main():
     adb('shell','input','keyevent','82')
     adb('install','-r',APK)
     if adb('shell','pm','clear',PACKAGE).strip()!='Success':
-        raise AssertionError('Could not clear QA APK at start')
-    stage_video()
+        raise AssertionError('Could not clear QA-only app at start')
     readback('before')
     login()
-    # First bounty navigation through actual ordinary Home screen; no deep link shortcut.
-    tap_visible_action('OPEN BOARD',scroll=True,attempts=20)
-    wait('LIVE TRICK BOUNTIES')
-    tap_visible_action('Ollie',scroll=True)
-    upload('Bounty')
-    resume_home('restart-after-bounty-home')
-    readback('restart-bounty')
-    # The policy hides the fixture official bounty after its pending submission.
-    # Re-enter the actual Bounty Board route after proving ordinary restart.
-    launch_foreground('bounty-board')
-    wait('THE WALL IS CLEAR',scroll=True)
-    checkpoint('official-bounty-hidden')
-    # Reset local app state to force a second real login while server data remains.
-    # No user or device data: disposable emulator, local QA package only.
+    inbox()
+    wait('Native QA first',attempts=20)
+    wait('1 new',attempts=20)
+    checkpoint('inbox-first-null')
+    tap_visible_action('Read')
+    wait('Native QA first',attempts=15)
+    wait_no_action('Read')
+    readback('after-read')
+    # With unchanged live ACL, Delete must visibly fail and preserve the row.
+    tap_visible_action('Delete')
+    wait('Could not delete notification. Try again.',attempts=20)
+    checkpoint('delete-denied')
+    readback('denied-delete')
+    # Apply exact review-only proposal ONLY to isolated local DB. No app API writes.
+    dir=Path(os.environ['FIXTURE_STATE']).parent
+    db=os.environ['DB_URL']
+    from urllib.parse import urlparse
+    parsed=urlparse(db)
+    assert parsed.hostname=='127.0.0.1' and parsed.port==54322
+    subprocess.run(['psql',db,'-X','--set=ON_ERROR_STOP=1','-f',str(HERE/'delete-grant-proposal.sql')],check=True,timeout=30)
+    tap_visible_action('Delete')
+    wait('All quiet',attempts=20)
+    checkpoint('delete-success')
+    readback('after-delete')
+    readback('seed-more')
+    resume_home('restart-before-all-home')
+    inbox()
+    wait('Native QA second',attempts=20)
+    wait('Native QA third',attempts=20)
+    wait('2 new',attempts=20)
+    checkpoint('inbox-two-unread')
+    readback('before-all')
+    tap_visible_action('Mark all read')
+    wait_no_action('Read')
+    readback('after-all')
+    # Real app logout via disposable package reset; verify fresh actual login and persisted read state.
     adb('shell','am','force-stop',PACKAGE)
     if adb('shell','pm','clear',PACKAGE).strip()!='Success':
-        raise AssertionError('Could not clear QA APK before genuine re-login')
+        raise AssertionError('Could not force genuine second login')
     login()
-    readback('restart-bounty')
-    # Challenges has a registered public route; use route only after ordinary
-    # launcher login, then choose its real card rather than shortcut UploadMedia.
-    launch_foreground('challenges')
-    wait('Native QA Ollie challenge',scroll=True)
-    tap_visible_action('Native QA Ollie challenge',scroll=True)
-    upload('Challenge')
-    resume_home('restart-after-both-home')
-    readback('restart-both')
-    print('PASS native Android: ordinary sign-in, Home bounty card, system gallery picker, bounty and challenge proof with real Storage and database readback, second app login, restart persistence.')
+    inbox()
+    wait('Native QA second',attempts=20)
+    wait('Native QA third',attempts=20)
+    readback('restart-all')
+    checkpoint('restart-inbox')
+    print('PASS native Android notification UI: null and false unread, single mark, denied Delete preserved, approved disposable fixture Delete, bulk read and persistence after fresh app login.')
+
 try:
     main()
 finally:
@@ -460,7 +390,6 @@ finally:
             evidence_xml('terminal-ui.xml',ui())
         except Exception as err:
             print('Terminal fresh hierarchy unavailable:',type(err).__name__,file=sys.stderr)
-        # Retain JS/Android logs, scrub temporary fixture password and email only.
         logs=adb('logcat','-d','-s','ReactNativeJS','AndroidRuntime')
         for k in ('email','password'): logs=logs.replace(STATE[k],'[synthetic redacted]')
         (EVIDENCE/'logcat.txt').write_text(logs)

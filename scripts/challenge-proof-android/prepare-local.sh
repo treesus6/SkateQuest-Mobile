@@ -41,16 +41,14 @@ a(db.hostname==='127.0.0.1'&&db.port==='54322');
 a(process.env.ANON_KEY===fs.readFileSync('public-anon-key','utf8'),'Local key changed after restart; do not test APK');
 JS
    psql "$DB_URL" -X --set=ON_ERROR_STOP=1 --single-transaction -f "$HERE/proof-schema.sql" -f "$HERE/native-overlay.sql"
-   # Apply the byte-for-byte #488 review-only proposal to the disposable local DB only.
-   psql "$DB_URL" -X --set=ON_ERROR_STOP=1 -f "$HERE/challenge-identity-proposal.sql"
-   # New schema cache may take a moment to refresh.
+   # Notifications schema: existing live ACL and RLS; DELETE not granted.
+   psql "$DB_URL" -X --set=ON_ERROR_STOP=1 --single-transaction -f "$HERE/notifications-schema.sql"
    for attempt in {1..30}; do
-     if curl -fsS -o /dev/null "$API_URL/rest/v1/media?select=id&limit=1" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $ANON_KEY"; then break; fi
-     if [[ "$attempt" == 30 ]]; then echo 'Local proof schema not visible' >&2; exit 3; fi
+     if curl -fsS -o /dev/null "$API_URL/rest/v1/notifications?select=id&limit=1" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $ANON_KEY"; then break; fi
+     if [[ "$attempt" == 30 ]]; then echo 'Local notifications schema not visible' >&2; exit 3; fi
      sleep 1
    done
-   export CHECKOUT="${GITHUB_WORKSPACE:?}" FIXTURE_STATE="$dir/fixture.json" FIXTURE_VIDEO="$dir/proof.mp4"
-   ffmpeg -v error -f lavfi -i color=c=blue:s=160x160:r=10 -t 1 -an -c:v libx264 -pix_fmt yuv420p -movflags +faststart "$FIXTURE_VIDEO"
+   export CHECKOUT="${GITHUB_WORKSPACE:?}" FIXTURE_STATE="$dir/fixture.json"
    node "$HERE/fixture.mjs" seed
    ;;
  stop)
