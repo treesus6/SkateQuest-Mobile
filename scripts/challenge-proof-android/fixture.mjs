@@ -21,31 +21,40 @@ async function login(a){
  const c=createClient(api.origin,process.env.ANON_KEY,opts);const session=ok(await c.auth.signInWithPassword({email:a.email,password:a.password}));assert.equal(session.user.id,a.id);return c;
 }
 if(stage==='seed'){
- const skater=await account('sq_native_skater'),peer=await account('sq_native_peer');
- await writeFile(file,JSON.stringify({skater,peer}),{mode:0o600,flag:'wx'});
- console.log('Seeded two synthetic public profiles only. No skating status or rewards.');
+ const owner=await account('sq_native_owner'),peer=await account('sq_native_peer');
+ owner.crew=randomUUID();owner.chat=randomUUID();
+ ok(await admin.from('crews').insert({id:owner.crew,name:'Native QA Crew',description:'Synthetic crew',created_by:owner.id}));
+ ok(await admin.from('conversations').insert({id:owner.chat,crew_id:owner.crew,type:'crew'}));
+ ok(await admin.from('crew_members').insert({crew_id:owner.crew,user_id:owner.id}));
+ await writeFile(file,JSON.stringify({owner,peer}),{mode:0o600,flag:'wx'});
+ console.log('Seeded two synthetic Auth identities, one crew/owner and chat; no invites.');
 }else{
- const state=JSON.parse(await readFile(file,'utf8'));
- const [a,b]=await Promise.all([login(state.skater),login(state.peer)]);
- const fields='user_id,started_at,expires_at,profiles(username,avatar_url)';
- const own=ok(await a.from('skating_now').select(fields));
- const peer=ok(await b.from('skating_now').select(fields));
- const spot=ok(await a.from('live_checkins').select('id'));
- const peerSpot=ok(await b.from('live_checkins').select('id'));
- const rewards=ok(await a.from('xp_reward_ledger').select('id'));
- const profile=ok(await a.from('profiles').select('xp,parks_visited').eq('id',state.skater.id).single());
+ const state=JSON.parse(await readFile(file,'utf8')), {owner,peer}=state;
+ const [a,b]=await Promise.all([login(owner),login(peer)]);
+ const sort=rows=>rows.sort((x,y)=>x.user_id.localeCompare(y.user_id));
+ const fields='user_id,role,profiles(username)';
+ const members=sort(ok(await a.from('crew_members').select(fields).eq('crew_id',owner.crew)));
+ const peerMembers=sort(ok(await b.from('crew_members').select(fields).eq('crew_id',owner.crew)));
+ const crew=ok(await a.from('crews').select('id,member_count,created_by').eq('id',owner.crew).maybeSingle());
+ const invites=ok(await a.from('crew_invites').select('id,inviter_id,invitee_id,status').eq('crew_id',owner.crew));
+ const peerInvites=ok(await b.from('crew_invites').select('id,inviter_id,invitee_id,status').eq('crew_id',owner.crew));
+ const chat=sort(ok(await admin.from('conversation_members').select('user_id').eq('conversation_id',owner.chat)));
  if(stage!=='diagnostic'){
-   assert.deepEqual(spot,[]);assert.deepEqual(peerSpot,[]);assert.deepEqual(rewards,[]);
-   assert.deepEqual(profile,{xp:0,parks_visited:0});
-   assert.deepEqual(own,peer);
-   if(['started','relaunch','peer-visible'].includes(stage)){
-     assert.equal(own.length,1);assert.equal(own[0].user_id,state.skater.id);
-     assert.equal(own[0].profiles.username,state.skater.username);
-     assert.equal(Date.parse(own[0].expires_at)-Date.parse(own[0].started_at),3600000);
-     assert.ok(Date.parse(own[0].expires_at)>Date.now());
-   }else if(['before','stopped','peer-cleared'].includes(stage)) assert.deepEqual(own,[]);
-   else throw Error('Unknown stage');
+   assert.deepEqual(members,peerMembers);assert.deepEqual(invites,peerInvites);
+   if(stage==='solo-left'){
+     assert.equal(crew,null);assert.deepEqual(members,[]);assert.deepEqual(chat,[]);assert.deepEqual(invites,[]);
+   }else{
+     assert.equal(crew.created_by,owner.id);
+     const joined=['joined','relaunch','owner-guard'].includes(stage);
+     assert.equal(crew.member_count,joined?2:1);
+     assert.equal(members.length,crew.member_count);
+     assert.deepEqual(members.find(m=>m.user_id===owner.id),{user_id:owner.id,role:'owner',profiles:{username:owner.username}});
+     if(joined)assert.deepEqual(members.find(m=>m.user_id===peer.id),{user_id:peer.id,role:'member',profiles:{username:peer.username}});
+     assert.deepEqual(chat.map(x=>x.user_id),members.map(x=>x.user_id));
+     if(stage==='before')assert.deepEqual(invites,[]);
+     else {assert.equal(invites.length,1);assert.equal(invites[0].inviter_id,owner.id);assert.equal(invites[0].invitee_id,peer.id);assert.equal(invites[0].status,stage==='invited'?'pending':'accepted');}
+   }
  }
- await writeFile(join(evidence,stage+'.json'),JSON.stringify({stage,own,peer,spot,peerSpot,rewards,profile},null,2));
- console.log('PASS separate real Auth readback '+stage+' row count '+own.length);
+ await writeFile(join(evidence,stage+'.json'),JSON.stringify({stage,crew,members,peerMembers,invites,peerInvites,chat},null,2));
+ console.log('PASS separate real Auth crew readback '+stage+' member count '+members.length);
 }
