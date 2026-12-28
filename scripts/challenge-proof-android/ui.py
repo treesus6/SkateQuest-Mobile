@@ -307,16 +307,6 @@ def reset_login(account):
         raise AssertionError('Could not clear disposable app state')
     login(account)
 
-def assert_reward_stats():
-    root=ET.fromstring(ui())
-    parents={ch:n for n in root.iter() for ch in n}
-    for label,value in [('signups','1'),('XP earned','500'),('codes','1')]:
-        matches=[n for n in root.iter('node') if n.get('text')==label and n.get('package')==PACKAGE]
-        assert len(matches)==1,'Missing/ambiguous referral metric '+label
-        parent=parents[matches[0]]
-        assert any(n.get('text')==value for n in parent.iter('node')), 'Unexpected referral metric '+label
-    print('PASS visible referral metrics: 1 signup, 500 XP, 1 code',flush=True)
-
 def main():
     assert_boot_ready()
     adb('shell','wm','size','1080x2400')
@@ -325,56 +315,53 @@ def main():
     adb('install','-r',APK)
     readback('before')
     reset_login(STATE['owner'])
-    launch_foreground('referral')
-    wait('No referral codes yet',attempts=20)
-    checkpoint('owner-empty')
-    tap_visible_action('Create first code')
-    wait('Create Referral')
-    enter('e.g. SHRED25','NATIVEQA55','email')
-    dismiss_keyboard_if_visible('referral')
-    checkpoint('create-ready')
-    tap_visible_action('Create Code')
-    wait('Referral code created!',attempts=20)
-    checkpoint('code-created')
+    launch_foreground('crew-battles')
+    wait('NO LIVE BATTLES',attempts=20,scroll=True)
+    checkpoint('empty-battles')
+    tap_visible_action('START A BATTLE',scroll=True)
+    wait('START A BATTLE.',attempts=20)
+    tap_visible_action('QA South')
+    tap_visible_action('Kickflip')
+    tap_visible_action('START LIVE BATTLE',scroll=True)
+    wait('0 TOTAL VOTES',attempts=20,scroll=True)
+    checkpoint('android-created')
     readback('created')
-    tap('OK',kind='dialog',attempts=5)
-    wait('NATIVEQA55',attempts=20)
-    checkpoint('owner-code')
-    # New account must be created through native UI. No API referral write.
-    adb('shell','am','force-stop',PACKAGE)
-    assert adb('shell','pm','clear',PACKAGE).strip()=='Success'
-    launch_foreground(None)
-    try: tap('Dismiss beta notice',kind='action',attempts=3)
-    except AssertionError: pass
-    tap_visible_action('Sign Up',scroll=True)
-    wait('Create Account',attempts=20)
-    enter('Email',STATE['peer']['email'],'email',scroll=True)
-    enter('Password (min 8 characters)',STATE['peer']['password'],'password',scroll=True)
-    enter('Invite code','NATIVEQA55','email',scroll=True)
-    dismiss_keyboard_if_visible('signup')
-    checkpoint('signup-ready')
-    tap_visible_action('Sign Up',scroll=True)
-    wait('Check Your Email',attempts=24)
-    wait('Referral saved. If the code is valid, the 250 XP signup bonus applies after confirmation.',attempts=12)
-    checkpoint('signup-confirmation')
-    # Keep AsyncStorage intact across cold start. Confirm from actual local email,
-    # then sign in through Android; the pending signup code must be applied by app code.
-    adb('shell','am','force-stop',PACKAGE)
-    readback('confirm')
-    login(STATE['peer'])
-    checkpoint('new-skater-signed-in')
-    readback('signup')
+    # No refresh or navigation: a second authenticated API client votes.
+    # The Android UI must pick up the actual database event.
+    readback('peer-vote')
+    wait('1 TOTAL VOTES',attempts=25)
+    checkpoint('peer-vote-live-on-android')
+    # Independent account listens to actual Realtime prior to Android vote.
+    observer=subprocess.Popen(['node',str(HERE/'fixture.mjs'),'observe'])
+    try:
+        ready=EVIDENCE/'peer-observer-ready.json'
+        for _ in range(75):
+            if ready.exists(): break
+            if observer.poll() is not None: raise AssertionError('Peer observer exited before ready')
+            time.sleep(1)
+        assert ready.exists(),'Peer observer did not acknowledge replication'
+        tap_visible_action('VOTE QA NORTH',scroll=True)
+        wait('VOTE LOCKED • QA NORTH',attempts=20,scroll=True)
+        checkpoint('android-vote-locked')
+        readback('android-vote')
+        assert observer.wait(timeout=70)==0,'Peer missed Android-originated Realtime events'
+    finally:
+        if observer.poll() is None:
+            observer.terminate()
+            observer.wait(timeout=10)
     reset_login(STATE['owner'])
-    launch_foreground('referral')
-    wait('NATIVEQA55',attempts=20)
-    wait('Inactive',attempts=20)
-    assert_reward_stats()
-    checkpoint('owner-after-redemption')
+    launch_foreground('crew-battles')
+    wait('2 TOTAL VOTES',attempts=20,scroll=True)
+    wait('VOTE LOCKED • QA NORTH',attempts=15,scroll=True)
+    checkpoint('owner-relaunch')
     readback('relaunch')
     reset_login(STATE['peer'])
+    launch_foreground('crew-battles')
+    wait('2 TOTAL VOTES',attempts=20,scroll=True)
+    wait('VOTE LOCKED • QA SOUTH',attempts=15,scroll=True)
+    checkpoint('peer-relaunch')
     readback('peer-home')
-    checkpoint('peer-after-relaunch')
-    print('PASS native Android signup referral, actual local email confirmation, same-device cold-login redemption and persisted rewards.')
+    print('PASS Android crew battle create, live peer vote without refresh, Android vote received by peer Realtime, and dual-account relaunch.')
 
 try:
     main()

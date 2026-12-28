@@ -12,6 +12,6 @@ cp /tmp/skq-proof-apk.sha256 /tmp/skq-proof-signer.txt /tmp/skq-proof-android-ma
 # Verify stable local key; no real account credentials are logged.
 test "$ANON_KEY" = "$(cat "$dir/public-anon-key")"
 bash "$HERE/build-hierarchy-probe.sh"
-echo '::notice title=Android referral QA::Exact #466 native signup plus real loopback email confirmation; no API referral write.'
-if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then echo '## Android referral creation and signup redemption QA (synthetic local backend)' >> "$GITHUB_STEP_SUMMARY"; fi
+echo '::notice title=Android Crew Battles QA::Exact #479 battle UI, independent local API and Realtime peer; no browser UI or production.'
+if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then echo '## Android Crew Battles creation and bidirectional live vote QA (synthetic local backend)' >> "$GITHUB_STEP_SUMMARY"; fi
 python3 "$HERE/ui.py"
