@@ -41,11 +41,12 @@ a(db.hostname==='127.0.0.1'&&db.port==='54322');
 a(process.env.ANON_KEY===fs.readFileSync('public-anon-key','utf8'),'Local key changed after restart; do not test APK');
 JS
    psql "$DB_URL" -X --set=ON_ERROR_STOP=1 --single-transaction -f "$HERE/proof-schema.sql" -f "$HERE/native-overlay.sql"
-   # Notifications schema: existing live ACL and RLS; DELETE not granted.
+   # Keep ancillary notification schema, then apply the exact review-only moderation policy locally.
    psql "$DB_URL" -X --set=ON_ERROR_STOP=1 --single-transaction -f "$HERE/notifications-schema.sql"
+   psql "$DB_URL" -X --set=ON_ERROR_STOP=1 --single-transaction -f "$HERE/moderation-schema.sql" -f "$HERE/insert-policy-proposal.sql"
    for attempt in {1..30}; do
-     if curl -fsS -o /dev/null "$API_URL/rest/v1/notifications?select=id&limit=1" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $ANON_KEY"; then break; fi
-     if [[ "$attempt" == 30 ]]; then echo 'Local notifications schema not visible' >&2; exit 3; fi
+     if curl -fsS -o /dev/null "$API_URL/rest/v1/user_reports?select=id&limit=1" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $ANON_KEY"; then break; fi
+     if [[ "$attempt" == 30 ]]; then echo 'Local moderation schema not visible' >&2; exit 3; fi
      sleep 1
    done
    export CHECKOUT="${GITHUB_WORKSPACE:?}" FIXTURE_STATE="$dir/fixture.json"

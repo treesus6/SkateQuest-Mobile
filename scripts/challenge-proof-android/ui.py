@@ -229,33 +229,22 @@ def checkpoint(label):
     snap(label)
 
 def readback(stage):
-    # Only seed-more creates disposable notifications; observations use fresh API login.
+    # Actual report/review writes originate only in Android UI.
     subprocess.run(['node',str(HERE/'fixture.mjs'),stage],check=True,timeout=90)
 
-def login():
+def login(account):
     launch_foreground(None)
     try: tap('Dismiss beta notice',kind='action',attempts=3)
     except AssertionError: pass
     wait('Email',kind='email',scroll=True)
     checkpoint('login-ready')
-    enter('Email',STATE['email'],'email',scroll=True)
-    enter('Password',STATE['password'],'password',scroll=True)
+    enter('Email',account['email'],'email',scroll=True)
+    enter('Password',account['password'],'password',scroll=True)
     dismiss_keyboard_if_visible('auth')
     tap('Sign In',kind='action',scroll=True)
     wait('HOME',kind='action',attempts=24)
-    wait('Yo, @sq_native_qa',attempts=24)
+    wait('Yo, @'+account['username'],attempts=24)
     checkpoint('signed-in-home')
-
-def resume_home(label):
-    adb('shell','am','force-stop',PACKAGE)
-    launch_foreground(None)
-    try: tap('Dismiss beta notice',kind='action',attempts=3)
-    except AssertionError: pass
-    wait('HOME',kind='action',attempts=18)
-    # Home state is required, not merely app process or deep linked route.
-    tap('HOME',kind='action',attempts=3)
-    wait('Yo, @sq_native_qa',attempts=15)
-    checkpoint(label)
 
 def labels(n):
     return [(n.get(attr) or '').strip() for attr in ('text','content-desc','hint')]
@@ -291,7 +280,8 @@ def tap_visible_action(label, scroll=False, attempts=15):
                 whole=' '.join(labels(n)).casefold()
                 bounty_card=(wanted=='ollie' and 'ollie' in whole and 'land it + film it' in whole and 'upload real proof' in whole)
                 challenge_card=(wanted=='native qa ollie challenge' and wanted in whole and 'real proof required' in whole and 'submit' in whole)
-                if not (exact or bounty_card or challenge_card):
+                moderation_card=(wanted=='moderation' and 'moderation' in whole and 'review user reports' in whole)
+                if not (exact or bounty_card or challenge_card or moderation_card):
                     continue
                 cur=n
                 while cur is not None and cur.get('package')==PACKAGE:
@@ -310,18 +300,12 @@ def tap_visible_action(label, scroll=False, attempts=15):
     raise AssertionError('No tappable visible action: '+label)
 
 
-def wait_no_action(label):
-    for _ in range(25):
-        nodes=list(ET.fromstring(ui()).iter('node'))
-        if not any(n.get('package')==PACKAGE and any(x.casefold()==label.casefold() for x in labels(n)) for n in nodes):
-            return
-        time.sleep(1)
-    raise AssertionError('Read action remains visible')
 
-def inbox():
-    launch_foreground('notifications')
-    wait('ACTIVITY INBOX',attempts=20)
-    wait('Notifications',attempts=20)
+def reset_login(account):
+    adb('shell','am','force-stop',PACKAGE)
+    if adb('shell','pm','clear',PACKAGE).strip()!='Success':
+        raise AssertionError('Could not clear disposable app state')
+    login(account)
 
 def main():
     assert_boot_ready()
@@ -329,56 +313,43 @@ def main():
     adb('shell','wm','density','300')
     adb('shell','input','keyevent','82')
     adb('install','-r',APK)
-    if adb('shell','pm','clear',PACKAGE).strip()!='Success':
-        raise AssertionError('Could not clear QA-only app at start')
     readback('before')
-    login()
-    inbox()
-    wait('Native QA first',attempts=20)
-    wait('1 new',attempts=20)
-    checkpoint('inbox-first-null')
-    tap_visible_action('Read')
-    wait('Native QA first',attempts=15)
-    wait_no_action('Read')
-    readback('after-read')
-    # With unchanged live ACL, Delete must visibly fail and preserve the row.
-    tap_visible_action('Delete')
-    wait('Could not delete notification. Try again.',attempts=20)
-    checkpoint('delete-denied')
-    readback('denied-delete')
-    # Apply exact review-only proposal ONLY to isolated local DB. No app API writes.
-    dir=Path(os.environ['FIXTURE_STATE']).parent
-    db=os.environ['DB_URL']
-    from urllib.parse import urlparse
-    parsed=urlparse(db)
-    assert parsed.hostname=='127.0.0.1' and parsed.port==54322
-    subprocess.run(['psql',db,'-X','--set=ON_ERROR_STOP=1','-f',str(HERE/'delete-grant-proposal.sql')],check=True,timeout=30)
-    tap_visible_action('Delete')
-    wait('All quiet',attempts=20)
-    checkpoint('delete-success')
-    readback('after-delete')
-    readback('seed-more')
-    resume_home('restart-before-all-home')
-    inbox()
-    wait('Native QA second',attempts=20)
-    wait('Native QA third',attempts=20)
-    wait('2 new',attempts=20)
-    checkpoint('inbox-two-unread')
-    readback('before-all')
-    tap_visible_action('Mark all read')
-    wait_no_action('Read')
-    readback('after-all')
-    # Real app logout via disposable package reset; verify fresh actual login and persisted read state.
-    adb('shell','am','force-stop',PACKAGE)
-    if adb('shell','pm','clear',PACKAGE).strip()!='Success':
-        raise AssertionError('Could not force genuine second login')
-    login()
-    inbox()
-    wait('Native QA second',attempts=20)
-    wait('Native QA third',attempts=20)
-    readback('restart-all')
-    checkpoint('restart-inbox')
-    print('PASS native Android notification UI: null and false unread, single mark, denied Delete preserved, approved disposable fixture Delete, bulk read and persistence after fresh app login.')
+    reset_login(STATE['reporter'])
+    launch_foreground('moderation-queue')
+    wait('Access Denied',attempts=20)
+    checkpoint('ordinary-user-denied')
+    launch_foreground('profile?userId='+STATE['target']['id'])
+    wait('@sq_native_target',attempts=20)
+    tap_visible_action('Report',scroll=True)
+    wait('Report User')
+    enter('Describe the issue in detail...','Synthetic%smoderation%sQA','email',scroll=True)
+    dismiss_keyboard_if_visible('report')
+    tap_visible_action('Submit Report')
+    wait('Report Submitted',attempts=20)
+    checkpoint('report-submitted')
+    readback('after-report')
+    tap('OK',kind='dialog',attempts=5)
+    reset_login(STATE['moderator'])
+    launch_foreground('profile')
+    wait('@sq_native_mod',attempts=20)
+    tap_visible_action('MODERATION',scroll=True,attempts=24)
+    wait('User Reports',attempts=20)
+    wait('Synthetic moderation QA',scroll=True,attempts=20)
+    checkpoint('moderator-pending-queue')
+    tap_visible_action('Mark reviewed',scroll=True)
+    wait('Mark report reviewed?')
+    tap('Confirm',kind='dialog',attempts=10)
+    wait('Report updated',attempts=20)
+    checkpoint('moderator-reviewed')
+    readback('after-review')
+    tap('OK',kind='dialog',attempts=5)
+    wait('No pending user reports.',attempts=20)
+    reset_login(STATE['moderator'])
+    launch_foreground('moderation-queue')
+    wait('No pending user reports.',attempts=20)
+    checkpoint('moderator-restart-empty-queue')
+    readback('after-restart')
+    print('PASS native Android moderation: ordinary denied queue, report other profile, actual admin review, fresh login persistence.')
 
 try:
     main()
@@ -391,7 +362,8 @@ finally:
         except Exception as err:
             print('Terminal fresh hierarchy unavailable:',type(err).__name__,file=sys.stderr)
         logs=adb('logcat','-d','-s','ReactNativeJS','AndroidRuntime')
-        for k in ('email','password'): logs=logs.replace(STATE[k],'[synthetic redacted]')
+        for account in STATE.values():
+            for k in ('email','password'): logs=logs.replace(account[k],'[synthetic redacted]')
         (EVIDENCE/'logcat.txt').write_text(logs)
     except Exception as e:
         print('Unable to collect one or more final QA artifacts:',type(e).__name__,file=sys.stderr)

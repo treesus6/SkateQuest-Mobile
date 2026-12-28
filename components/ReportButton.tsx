@@ -35,7 +35,11 @@ export default function ReportButton({
   const [submitting, setSubmitting] = useState(false);
 
   const handleSubmitReport = async () => {
-    if (!user?.id || !reason.trim()) {
+    if (!user?.id || user.id === reportedUserId) {
+      Alert.alert('Report Unavailable', 'Sign in to report another user.');
+      return;
+    }
+    if (!reason.trim()) {
       Alert.alert('Error', 'Please provide a reason for your report');
       return;
     }
@@ -46,7 +50,7 @@ export default function ReportButton({
         user.id,
         reportedUserId,
         selectedType,
-        reason,
+        reason.trim(),
         contextType,
         contextId
       );
@@ -63,10 +67,13 @@ export default function ReportButton({
     }
   };
 
+  if (!user?.id || !reportedUserId || user.id === reportedUserId) return null;
+
   return (
     <>
       {/* Report Button */}
       <Pressable
+        accessibilityRole="button"
         onPress={() => setModalVisible(true)}
         className="flex-row items-center gap-2 px-3 py-2 rounded-lg bg-red-50 dark:bg-red-900/20"
         hitSlop={8}
