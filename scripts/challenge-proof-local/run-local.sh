@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Reuse the existing disposable backend workflow; exact QA files from PR #488 d37f7bd31273683aa6a6ee5394c92993eaa73b3b.
+# Existing disposable backend runner, targeted new presence test from PR #480 d49a67214660fe6bbaf96bcdcf3b6b171ab68d2c.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-exec bash "$HERE/../challenge-identity-proof-local/run-api-local.sh"
+exec bash "$HERE/../presence-proof-local/run-api-local.sh"
