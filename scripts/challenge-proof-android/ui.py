@@ -394,6 +394,16 @@ def open_settings_and_enable():
     assert capture_location_state('before-retry')=='true'
     tap_visible_action('Try Again')
 
+def weather_outcome(nodes):
+    texts={n.get('text') for n in nodes if n.get('package')==PACKAGE}
+    if 'Weather unavailable' in texts:
+        if 'Retry weather' in texts and 'Nearby Skate Spots' in texts:
+            return 'unavailable'
+        return None
+    if any(re.fullmatch(r'-?\d+°F',x or '') for x in texts) and texts.intersection(('Sunny','Cloudy','Rainy')):
+        return 'forecast'
+    return None
+
 def weather_visible(phase):
     # Distinct stage evidence for recovery, fresh login and relaunch.
     # Allow the screen's bounded sequential request deadlines to settle.
@@ -424,12 +434,33 @@ def weather_visible(phase):
             capture_location_state(phase+'-weather-error')
             checkpoint(phase+'-weather-error')
             raise AssertionError('Actual weather or geography input failed: '+phase+'; inspect UI evidence')
-        if any(re.fullmatch(r'-?\d+°F',n.get('text') or '') for n in nodes) and any((n.get('text') or '') in ('Sunny','Cloudy','Rainy') for n in nodes):
-            capture_location_state(phase+'-weather-visible')
-            return
+        outcome=weather_outcome(nodes)
+        if outcome:
+            capture_location_state(phase+'-weather-'+outcome)
+            checkpoint(phase+'-weather-'+outcome)
+            print('QA '+phase+' weather outcome: '+outcome,flush=True)
+            return outcome
         time.sleep(2)
     capture_location_state(phase+'-weather-timeout')
     raise AssertionError('Weather API data was not visible: '+phase+'; last stage: '+str(last_stage))
+
+def verify_forecast_retry(phase,outcome,expected_spot):
+    if outcome!='unavailable':
+        return
+    # Preserve and assert actual nearby results BEFORE retry. A provider
+    # outage cannot be counted as a successful forecast.
+    for _ in range(2):
+        adb('shell','input','swipe','450','650','450','1800','350')
+    wait(expected_spot,attempts=20,scroll=True)
+    checkpoint(phase+'-nearby-during-forecast-outage')
+    for _ in range(2):
+        adb('shell','input','swipe','450','650','450','1800','350')
+    tap_visible_action('Retry weather')
+    retry=weather_visible(phase+'-retry')
+    wait(expected_spot,attempts=20,scroll=True)
+    checkpoint(phase+'-retry-nearby')
+    if retry!='forecast':
+        raise AssertionError('Actual nearby spots recovered; real forecast still unavailable after Retry: '+phase)
 
 def main():
     assert_boot_ready()
@@ -445,14 +476,15 @@ def main():
     wait('Open Location Settings')
     checkpoint('location-off')
     open_settings_and_enable()
-    weather_visible('recovery')
+    outcome=weather_visible('recovery')
     wait('No spots found nearby',attempts=20,scroll=True)
     checkpoint('actual-empty')
+    verify_forecast_retry('recovery',outcome,'No spots found nearby')
     readback('publish')
     reset_login(STATE['owner'])
     geo()
     launch_foreground('weather-spots')
-    weather_visible('populated')
+    outcome=weather_visible('populated')
     wait('QA Nearest Spot',attempts=20)
     wait('QA Second Spot',attempts=12,scroll=True)
     checkpoint('nearest-and-second')
@@ -460,13 +492,15 @@ def main():
     wait('QA Third Spot',attempts=12,scroll=True)
     wait('No rating',attempts=12,scroll=True)
     checkpoint('third-no-rating')
+    verify_forecast_retry('populated',outcome,'QA Nearest Spot')
     # Distinct cold restart with the same authenticated disposable account.
     adb('shell','am','force-stop',PACKAGE)
     geo()
     launch_foreground('weather-spots')
-    weather_visible('cold-relaunch')
+    outcome=weather_visible('cold-relaunch')
     wait('QA Nearest Spot',attempts=20)
     checkpoint('cold-relaunch-nearest')
+    verify_forecast_retry('cold-relaunch',outcome,'QA Nearest Spot')
     readback('relaunch')
     (EVIDENCE/'emulator-location.txt').write_text('Synthetic emulator GPS supplied: lat=45.63 lng=-122.67\n')
     print('PASS actual Android location-off settings action and Retry; enabled GPS/Weather endpoint and disposable PostGIS nearest spots, unknown shelter, null rating and fresh login.')

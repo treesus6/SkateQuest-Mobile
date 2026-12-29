@@ -14,7 +14,7 @@ source=Path(__file__).with_name('ui.py').read_text()
 tree=ast.parse(source)
 needed=[]
 for n in tree.body:
-    if isinstance(n, ast.FunctionDef) and n.name in ('probe_ui','ui','fresh_ui','dismiss_location_off_warning'):
+    if isinstance(n, ast.FunctionDef) and n.name in ('probe_ui','ui','fresh_ui','dismiss_location_off_warning','weather_outcome'):
         needed.append(n)
     if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id in ('_use_idle_free_probe','PROBE_COMPONENT') for t in n.targets):
         needed.append(n)
@@ -28,7 +28,7 @@ class Hierarchy(unittest.TestCase):
         self.gateway=Mock()
         self.gateway.SubprocessError=subprocess.SubprocessError
         self.adb=Mock(return_value=FRESH)
-        self.env={'subprocess':self.gateway,'secrets':SimpleNamespace(token_hex=lambda n: NONCE),'base64':base64,'ET':ET,'adb':self.adb,'time':SimpleNamespace(sleep=Mock()),'re':re,'evidence_xml':Mock()}
+        self.env={'subprocess':self.gateway,'secrets':SimpleNamespace(token_hex=lambda n: NONCE),'base64':base64,'ET':ET,'adb':self.adb,'time':SimpleNamespace(sleep=Mock()),'re':re,'evidence_xml':Mock(),'PACKAGE':'com.treesus6.skatequest'}
         exec(program,self.env)
     def response(self, text='', err='', returncode=0):
         return SimpleNamespace(stdout=text,stderr=err,returncode=returncode)
@@ -104,5 +104,13 @@ class Hierarchy(unittest.TestCase):
         with self.assertRaises(AssertionError):
             self.env['dismiss_location_off_warning'](self.warning(),[],['com.google.android.gms/.location.settings.LocationOffWarningActivity'])
         self.adb.assert_called_once_with('shell','cmd','location','is-location-enabled','--user','0')
+
+    def test_weather_unavailable_never_counts_as_forecast(self):
+        nodes=[ET.Element('node',package='com.treesus6.skatequest',text=x) for x in ('Weather unavailable','Retry weather','Nearby Skate Spots','43°F','Cloudy')]
+        self.assertEqual(self.env['weather_outcome'](nodes),'unavailable')
+        self.assertIsNone(self.env['weather_outcome'](nodes[:1]))
+        self.assertEqual(self.env['weather_outcome'](nodes[3:]),'forecast')
+        nodes=[ET.Element('node',package='android',text=x) for x in ('43°F','Cloudy')]
+        self.assertIsNone(self.env['weather_outcome'](nodes))
 
 if __name__=='__main__': unittest.main()
