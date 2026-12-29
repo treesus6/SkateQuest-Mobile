@@ -146,7 +146,20 @@ export default function WeatherSpotsScreen() {
 
       let loc: Location.LocationObject;
       try {
-        loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+        try {
+          loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+        } catch (err) {
+          // A GPS-only Android device can reject the network-assisted settings
+          // request even with location services on. Respect its current
+          // settings, and ask the real provider for a fresh GPS-capable fix.
+          if (Platform.OS !== 'android') throw err;
+          const provider = await Location.getProviderStatusAsync();
+          if (!provider.locationServicesEnabled || !provider.gpsAvailable) throw err;
+          loc = await Location.getCurrentPositionAsync({
+            accuracy: Location.Accuracy.High,
+            mayShowUserSettingsDialog: false,
+          });
+        }
       } catch {
         setError('Unable to get your location. Check device location settings, then try again.');
         setLocationAction('device');
