@@ -308,6 +308,22 @@ def reset_login(account):
         raise AssertionError('Could not clear disposable app state')
     login(account)
 
+def geo():
+    adb('shell','pm','grant',PACKAGE,'android.permission.ACCESS_COARSE_LOCATION')
+    adb('shell','pm','grant',PACKAGE,'android.permission.ACCESS_FINE_LOCATION')
+    adb('emu','geo','fix','-122.67','45.63')
+
+def weather_visible():
+    for _ in range(32):
+        nodes=list(ET.fromstring(ui()).iter('node'))
+        if any((n.get('text') or '')=="Couldn't load data" for n in nodes):
+            checkpoint('weather-error')
+            raise AssertionError('Actual weather or geography input failed; inspect UI evidence')
+        if any(re.fullmatch(r'-?\d+°F',n.get('text') or '') for n in nodes) and any((n.get('text') or '') in ('Sunny','Cloudy','Rainy') for n in nodes):
+            return
+        time.sleep(2)
+    raise AssertionError('Weather API data was not visible')
+
 def main():
     assert_boot_ready()
     adb('shell','wm','size','1080x2400')
@@ -316,26 +332,26 @@ def main():
     adb('install','-r',APK)
     readback('before')
     reset_login(STATE['owner'])
-    launch_foreground('changelog')
-    wait('Couldn’t load release notes.',attempts=20)
-    wait('Retry',attempts=12)
-    checkpoint('real-backend-error')
-    readback('restore')
-    tap_visible_action('Retry')
-    wait('No release notes yet',attempts=20)
-    checkpoint('genuine-empty')
+    geo()
+    launch_foreground('weather-spots')
+    weather_visible()
+    wait('No spots found nearby',attempts=20,scroll=True)
+    checkpoint('actual-empty')
     readback('publish')
     reset_login(STATE['owner'])
-    launch_foreground('changelog')
-    wait('QA Winter Release',attempts=20,scroll=True)
-    checkpoint('published-rows')
-    tap_visible_action('QA Winter Release',scroll=True)
-    wait('QA real canonical release body',attempts=12,scroll=True)
-    checkpoint('expanded-body')
-    wait('Date unavailable',attempts=15,scroll=True)
-    checkpoint('null-date')
+    geo()
+    launch_foreground('weather-spots')
+    weather_visible()
+    wait('QA Nearest Spot',attempts=20)
+    wait('QA Second Spot',attempts=12,scroll=True)
+    checkpoint('nearest-and-second')
+    wait('Shelter unknown',attempts=12)
+    wait('QA Third Spot',attempts=12,scroll=True)
+    wait('No rating',attempts=12,scroll=True)
+    checkpoint('third-no-rating')
     readback('relaunch')
-    print('PASS actual Android changelog error/retry/empty, canonical release body and nullable metadata after cold login.')
+    (EVIDENCE/'emulator-location.txt').write_text('Synthetic emulator GPS supplied: lat=45.63 lng=-122.67\n')
+    print('PASS real Android GPS/Weather endpoint and disposable PostGIS nearest spots, unknown shelter, null rating and fresh login.')
 
 try:
     main()

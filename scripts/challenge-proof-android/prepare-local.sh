@@ -63,7 +63,7 @@ JS
    psql "$DB_URL" -X --set=ON_ERROR_STOP=1 -f "$HERE/referral-ledger-proposal.sql"
    psql "$DB_URL" -X --set=ON_ERROR_STOP=1 --single-transaction -f "$HERE/crew-battle-overlay.sql" -f "$HERE/crew-battle-functions.sql" -f "$HERE/crew-battle-permissions.sql"
    psql "$DB_URL" -X --set=ON_ERROR_STOP=1 -f "$HERE/crew-battle-identity-proposal.sql"
-   # Deliberately omit changelogs initially: actual missing table error before local schema recovery.
+   psql "$DB_URL" -X --set=ON_ERROR_STOP=1 --single-transaction -f "$HERE/weather-overlay.sql"
    export CHECKOUT="${GITHUB_WORKSPACE:?}" FIXTURE_STATE="$dir/fixture.json"
    node "$HERE/fixture.mjs" seed
    ;;
