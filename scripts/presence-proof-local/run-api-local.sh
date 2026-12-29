@@ -20,7 +20,7 @@ a(api.origin==='http://127.0.0.1:54321'&&api.pathname==='/');
 a(db.hostname==='127.0.0.1'&&db.port==='54322'&&['postgres:','postgresql:'].includes(db.protocol));
 a(process.env.ANON_KEY&&process.env.SERVICE_ROLE_KEY);
 JS
-psql "$DB_URL" -X --set=ON_ERROR_STOP=1 --single-transaction -f "$HERE/api-schema.sql" -f "$HERE/../../supabase/migrations/20261225194954_add_location_free_skating_now.sql"
+psql "$DB_URL" -X --set=ON_ERROR_STOP=1 --single-transaction -f "$HERE/api-schema.sql" -f "$HERE/../../supabase/migrations/20261225194954_add_location_free_skating_now.sql" -f "$HERE/verified-mode-api.sql"
 for attempt in {1..30}; do
   if curl -fsS -o /dev/null "$API_URL/rest/v1/live_checkins?select=id&limit=1" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $ANON_KEY"; then break; fi
   if [[ "$attempt" == 30 ]]; then echo 'Local REST schema unavailable'; exit 3; fi
