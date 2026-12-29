@@ -118,6 +118,7 @@ function SpotCard({
 
 export default function WeatherSpotsScreen() {
   const [weather, setWeather] = useState<WeatherData | null>(null);
+  const [weatherError, setWeatherError] = useState<string | null>(null);
   const [spots, setSpots] = useState<WeatherSpot[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadingMessage, setLoadingMessage] = useState('Checking your location...');
@@ -127,6 +128,8 @@ export default function WeatherSpotsScreen() {
 
   const fetchAll = useCallback(async () => {
     setError(null);
+    setWeather(null);
+    setWeatherError(null);
     setLocationAction(null);
     setLoadingMessage('Checking your location...');
     try {
@@ -183,19 +186,29 @@ export default function WeatherSpotsScreen() {
         `&current=temperature_2m,precipitation,weathercode` +
         `&temperature_unit=fahrenheit`;
 
-      const weatherRes = await withWeatherDeadline(fetch(weatherUrl), 15_000, 'Weather request timed out. Try again.');
-      if (!weatherRes.ok) throw new Error('Weather API error');
-      const weatherJson = await withWeatherDeadline(weatherRes.json(), 10_000, 'Weather response timed out. Try again.');
-      const current = weatherJson.current;
-      const condition = resolveCondition(current.weathercode);
+      try {
+        const weatherRes = await withWeatherDeadline(fetch(weatherUrl), 15_000, 'Weather request timed out. Try again.');
+        if (!weatherRes.ok) throw new Error('Weather API error');
+        const weatherJson = await withWeatherDeadline(weatherRes.json(), 10_000, 'Weather response timed out. Try again.');
+        const current = weatherJson.current;
+        if (!current || !Number.isFinite(current.weathercode) ||
+            !Number.isFinite(current.temperature_2m) || !Number.isFinite(current.precipitation)) {
+          throw new Error('Weather response was incomplete. Try again.');
+        }
+        const condition = resolveCondition(current.weathercode);
 
-      const weatherData: WeatherData = {
-        condition,
-        temperature: Math.round(current.temperature_2m),
-        precipitation: current.precipitation,
-        weathercode: current.weathercode,
-      };
-      setWeather(weatherData);
+        const weatherData: WeatherData = {
+          condition,
+          temperature: Math.round(current.temperature_2m),
+          precipitation: current.precipitation,
+          weathercode: current.weathercode,
+        };
+        setWeather(weatherData);
+      } catch (err: unknown) {
+        // Weather is an optional external read. A forecast outage must not
+        // hide authenticated, geographically valid nearby skate spots.
+        setWeatherError(err instanceof Error ? err.message : 'Weather could not be loaded.');
+      }
 
       // 3. Nearest spots, bounded geographically by the existing server RPC.
       setLoadingMessage('Loading nearby skate spots...');
@@ -275,7 +288,7 @@ export default function WeatherSpotsScreen() {
     );
   }
 
-  const condition = weather?.condition ?? 'sunny';
+  const condition = weather?.condition;
   const weatherBg =
     condition === 'sunny'
       ? '#1A237E'
@@ -314,7 +327,7 @@ export default function WeatherSpotsScreen() {
                 {weather.temperature}°F
               </Text>
               <Text className="text-white text-lg font-semibold mt-1">
-                {conditionLabel(condition)}
+                {conditionLabel(weather.condition)}
               </Text>
               {condition === 'rainy' && (
                 <Text className="text-blue-200 text-sm mt-1">
@@ -332,8 +345,26 @@ export default function WeatherSpotsScreen() {
                 </Text>
               )}
             </View>
-            <WeatherIcon condition={condition} size={64} />
+            <WeatherIcon condition={weather.condition} size={64} />
           </View>
+        </View>
+      )}
+
+      {weatherError && (
+        <View className="mx-4 rounded-2xl p-4 mb-6" style={{ backgroundColor: '#1a1a1a' }}>
+          <Text className="text-white font-bold text-base">Weather unavailable</Text>
+          <Text className="text-sm mt-2" style={{ color: '#B0B0B0' }}>{weatherError}</Text>
+          <Text className="text-sm mt-2" style={{ color: '#B0B0B0' }}>
+            Nearby spots are still shown. Check conditions before skating.
+          </Text>
+          <TouchableOpacity
+            accessibilityRole="button"
+            onPress={() => { setLoading(true); fetchAll(); }}
+            className="mt-3 rounded-xl py-2 items-center"
+            style={{ backgroundColor: '#374151' }}
+          >
+            <Text className="text-white font-bold">Retry weather</Text>
+          </TouchableOpacity>
         </View>
       )}
 

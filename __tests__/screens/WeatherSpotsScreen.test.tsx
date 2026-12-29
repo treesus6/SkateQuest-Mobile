@@ -86,14 +86,41 @@ describe('Weather Spots screen', () => {
     expect(rpc).toHaveBeenCalledWith('get_nearby_spots', { lat: 45.63, lng: -122.67, radius_meters: 50000 });
   });
 
-  it('shows a recoverable message instead of spinning if the weather endpoint stalls', async () => {
+  it('keeps real nearby spots visible and retries weather after the forecast endpoint stalls', async () => {
     jest.useFakeTimers();
     (global.fetch as jest.Mock).mockReturnValueOnce(new Promise(() => {}));
+    rpc.mockResolvedValue({ data: [row], error: null });
     const view = await render(<WeatherSpotsScreen />);
     await waitFor(() => expect(global.fetch).toHaveBeenCalledTimes(1));
     await act(async () => { await jest.advanceTimersByTimeAsync(15_000); });
     await waitFor(() => expect(view.getByText('Weather request timed out. Try again.')).toBeTruthy());
-    expect(rpc).not.toHaveBeenCalled();
+    expect(view.getByText('Weather unavailable')).toBeTruthy();
+    expect(view.getByText('Nearby park')).toBeTruthy();
+    expect(view.queryByText('Sunny')).toBeNull();
+    expect(view.queryByText('Rainy')).toBeNull();
+    expect(rpc).toHaveBeenCalledWith('get_nearby_spots', { lat: 45.6, lng: -122.6, radius_meters: 50000 });
+    await fireEvent.press(view.getByText('Retry weather'));
+    await waitFor(() => expect(view.getByText('Rainy')).toBeTruthy());
+    expect(view.queryByText('Weather unavailable')).toBeNull();
+    expect(view.getByText('Nearby park')).toBeTruthy();
+  });
+
+  it('does not label incomplete weather data as a real forecast', async () => {
+    (global.fetch as jest.Mock).mockResolvedValueOnce({ ok: true, json: async () => ({ current: {} }) });
+    rpc.mockResolvedValue({ data: [row], error: null });
+    const view = await render(<WeatherSpotsScreen />);
+    await waitFor(() => expect(view.getByText('Weather response was incomplete. Try again.')).toBeTruthy());
+    expect(view.getByText('Nearby park')).toBeTruthy();
+    expect(view.queryByText('Rainy')).toBeNull();
+    expect(view.queryByText('Sunny')).toBeNull();
+  });
+
+  it('does not report an empty list when weather and the nearby backend both fail', async () => {
+    (global.fetch as jest.Mock).mockRejectedValueOnce(new Error('Network unavailable'));
+    rpc.mockResolvedValueOnce({ data: null, error: { code: '42P01' } });
+    const view = await render(<WeatherSpotsScreen />);
+    await waitFor(() => expect(view.getByText('Nearby spots could not be loaded.')).toBeTruthy());
+    expect(view.queryByText('No spots found nearby')).toBeNull();
   });
 
   it('does not invent coordinates when Android GPS fallback also rejects', async () => {
