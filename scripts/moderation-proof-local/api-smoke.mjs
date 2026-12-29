@@ -62,4 +62,29 @@ assert.deepEqual(ok(await table(moderator).select('status,moderator_notes').eq('
 console.log('PASS admin pending queue, review persisted after fresh reporter login, historical row unchanged');
 const disclosed=ok(await table(subject).select('reporter_id,moderator_notes').eq('id',historical.id).single());assert.equal(disclosed.reporter_id,a.id);assert.equal(disclosed.moderator_notes,'synthetic historical note');
 console.log('OBSERVED existing subject SELECT disclosure of synthetic reporter identity and moderator notes; unchanged by proposal, privacy decision still required');
+// Separate privacy alternative: retain the subject's own outgoing report and
+// preserve the existing client query shape, not the incoming-row visibility.
+const subjectOwn=ok(await table(subject).insert({reporter_id:b.id,reported_user_id:f.id,report_type:'spam',reason:'synthetic own outgoing report'}).select('id,status').single());
+assert.equal(subjectOwn.status,'pending');
+const oldList=async(c,user)=>ok(await table(c).select('*').or(`reporter_id.eq.${user},reported_user_id.eq.${user}`).order('created_at',{ascending:false}));
+assert((await oldList(subject,b.id)).some(row=>row.id===historical.id));
+const adminBefore=ok(await table(moderator).select('*').eq('id',historical.id).single());
+execFileSync('psql',[DB_URL,'-X','--set=ON_ERROR_STOP=1','--single-transaction','-f',fileURLToPath(new URL('./subject-read-policy-proposal.sql',import.meta.url))],{stdio:'inherit'});
+const freshSubject=await login(b);
+assert.deepEqual(ok(await table(freshSubject).select('reporter_id,reason,moderator_notes').eq('id',historical.id)),[]);
+assert.deepEqual((await oldList(freshSubject,b.id)).map(row=>row.id),[subjectOwn.id]);
+assert.deepEqual(ok(await table(forged).select('id').eq('id',historical.id)),[]);
+assert.deepEqual(ok(await table(forged).select('id').eq('id',id)),[]);
+assert.deepEqual(ok(await table(anonymous).select('id').eq('id',historical.id)),[]);
+const oldReporterRows=await oldList(await login(a),a.id);
+assert(oldReporterRows.some(row=>row.id===historical.id));
+assert(oldReporterRows.some(row=>row.id===id&&row.status==='reviewed'));
+assert.deepEqual(ok(await table(moderator).select('*').eq('id',historical.id).single()),adminBefore);
+const stillPending=ok(await table(moderator).select('id').eq('status','pending'));assert(stillPending.some(row=>row.id===subjectOwn.id));
+const newReview=ok(await table(moderator).update({status:'reviewed',moderator_id:m.id,reviewed_at:new Date().toISOString()}).eq('id',subjectOwn.id).eq('status','pending').select('id,status').single());
+assert.deepEqual(newReview,{id:subjectOwn.id,status:'reviewed'});
+assert.equal(ok(await table(await login(b)).select('status').eq('id',subjectOwn.id).single()).status,'reviewed');
+// RPC still deduplicates a valid pending report under the narrower SELECT.
+const newId=ok(await rpc(fresh,{p_reported_user_id:m.id}));assert.equal(ok(await rpc(reporter,{p_reported_user_id:m.id})),newId);
+console.log('PASS review-only subject privacy alternative: incoming confidential rows denied, own outgoing legacy list and moderator review preserved, history unchanged, anonymous/forged denied; incoming report visibility intentionally changes and requires approval');
 console.log('PASS actual disposable Supabase Auth/PostgREST moderation policy proof');
