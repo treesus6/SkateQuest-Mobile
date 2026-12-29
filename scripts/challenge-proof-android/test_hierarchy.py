@@ -2,6 +2,7 @@
 import ast
 import base64
 import secrets
+import re
 import subprocess
 import unittest
 from pathlib import Path
@@ -13,7 +14,7 @@ source=Path(__file__).with_name('ui.py').read_text()
 tree=ast.parse(source)
 needed=[]
 for n in tree.body:
-    if isinstance(n, ast.FunctionDef) and n.name in ('probe_ui','ui','fresh_ui'):
+    if isinstance(n, ast.FunctionDef) and n.name in ('probe_ui','ui','fresh_ui','dismiss_location_off_warning'):
         needed.append(n)
     if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id in ('_use_idle_free_probe','PROBE_COMPONENT') for t in n.targets):
         needed.append(n)
@@ -27,7 +28,7 @@ class Hierarchy(unittest.TestCase):
         self.gateway=Mock()
         self.gateway.SubprocessError=subprocess.SubprocessError
         self.adb=Mock(return_value=FRESH)
-        self.env={'subprocess':self.gateway,'secrets':SimpleNamespace(token_hex=lambda n: NONCE),'base64':base64,'ET':ET,'adb':self.adb,'time':SimpleNamespace(sleep=Mock())}
+        self.env={'subprocess':self.gateway,'secrets':SimpleNamespace(token_hex=lambda n: NONCE),'base64':base64,'ET':ET,'adb':self.adb,'time':SimpleNamespace(sleep=Mock()),'re':re,'evidence_xml':Mock()}
         exec(program,self.env)
     def response(self, text='', err='', returncode=0):
         return SimpleNamespace(stdout=text,stderr=err,returncode=returncode)
@@ -78,5 +79,30 @@ class Hierarchy(unittest.TestCase):
         with self.assertRaises(subprocess.SubprocessError):
             self.env['fresh_ui'](attempts=2)
         self.assertEqual(self.gateway.run.call_count,2)
+
+    def warning(self):
+        return ('<hierarchy><node package="com.google.android.gms" resource-id="com.google.android.gms:id/alertTitle" text="No location access"/>'
+                '<node package="com.google.android.gms" resource-id="android:id/button2" text="Close" clickable="true" enabled="true" bounds="[500,1306][620,1396]"/>'
+                '<node package="com.google.android.gms" resource-id="android:id/button1" text="Turn on location" clickable="true" enabled="true" bounds="[635,1306][881,1396]"/></hierarchy>')
+
+    def test_exact_system_warning_closes_only_negative_button_and_leaves_location_off(self):
+        self.adb.side_effect=['false','', 'false']
+        focus=['topResumedActivity=com.google.android.gms/.location.settings.LocationOffWarningActivity']
+        self.assertTrue(self.env['dismiss_location_off_warning'](self.warning(),[],focus))
+        self.assertEqual(self.adb.call_args_list[1].args,('shell','input','tap','560','1351'))
+        self.assertEqual(self.adb.call_count,3)
+
+    def test_other_activity_or_unmatched_dialog_is_never_dismissed(self):
+        self.assertFalse(self.env['dismiss_location_off_warning'](self.warning(),[],['com.treesus6.skatequest/.MainActivity']))
+        focus=['com.google.android.gms/.location.settings.LocationOffWarningActivity']
+        self.assertFalse(self.env['dismiss_location_off_warning'](self.warning().replace('No location access','Different warning'),[],focus))
+        self.assertFalse(self.env['dismiss_location_off_warning'](self.warning().replace('text="Close"','text="Turn on location"'),[],focus))
+        self.adb.assert_not_called()
+
+    def test_system_warning_does_not_change_enabled_location(self):
+        self.adb.return_value='true'
+        with self.assertRaises(AssertionError):
+            self.env['dismiss_location_off_warning'](self.warning(),[],['com.google.android.gms/.location.settings.LocationOffWarningActivity'])
+        self.adb.assert_called_once_with('shell','cmd','location','is-location-enabled','--user','0')
 
 if __name__=='__main__': unittest.main()

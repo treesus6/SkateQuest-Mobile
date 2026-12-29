@@ -191,6 +191,35 @@ def recover_system_launcher(raw):
                 return True
     return False
 
+def dismiss_location_off_warning(raw,focus,resumed):
+    # Google APIs AVD may place its own location-off warning over SkateQuest.
+    # Dismiss only the exact OS warning, and keep the tested service OFF.
+    gms='com.google.android.gms'
+    if not any(gms+'/.location.settings.LocationOffWarningActivity' in line
+               for line in focus+resumed):
+        return False
+    nodes=list(ET.fromstring(raw).iter('node'))
+    if not any(n.get('package')==gms and n.get('resource-id')==gms+':id/alertTitle'
+               and n.get('text')=='No location access' for n in nodes):
+        return False
+    buttons=[n for n in nodes if n.get('package')==gms
+             and n.get('resource-id')=='android:id/button2' and n.get('text')=='Close'
+             and n.get('clickable')=='true' and n.get('enabled')=='true']
+    if len(buttons)!=1:
+        return False
+    if adb('shell','cmd','location','is-location-enabled','--user','0').strip()!='false':
+        raise AssertionError('Unexpected location state during OS warning')
+    coords=list(map(int,re.findall(r'\d+',buttons[0].get('bounds',''))))
+    if len(coords)!=4 or coords[0]>=coords[2] or coords[1]>=coords[3]:
+        return False
+    evidence_xml('system-location-off-warning.xml',raw)
+    adb('shell','input','tap',str((coords[0]+coords[2])//2),str((coords[1]+coords[3])//2))
+    time.sleep(2)
+    if adb('shell','cmd','location','is-location-enabled','--user','0').strip()!='false':
+        raise AssertionError('Closing system warning unexpectedly changed location state')
+    print('QA closed exact Google location-off warning; location remains disabled',flush=True)
+    return True
+
 def launch(route):
     if route is not None:
         deep(route)
@@ -204,6 +233,7 @@ def launch(route):
 def launch_foreground(route):
     launch(route)
     recovered=False
+    location_warning_dismissed=False
     for attempt in range(8):
         raw=fresh_ui()
         evidence_xml('latest-ui.xml',raw)
@@ -216,6 +246,9 @@ def launch_foreground(route):
             launch(route)
             continue
         focus,resumed=focus_snapshot()
+        if route=='weather-spots' and not location_warning_dismissed and dismiss_location_off_warning(raw,focus,resumed):
+            location_warning_dismissed=True
+            continue
         app_pid=subprocess.run(['adb','shell','pidof',PACKAGE],check=False,timeout=15,capture_output=True,text=True).stdout.strip()
         app_ui=any(n.get('package')==PACKAGE for n in nodes)
         if app_pid and app_ui and any(PACKAGE+'/' in line for line in focus+resumed) and not any('Application Error' in line for line in focus):
