@@ -7,27 +7,16 @@ import {
   ActivityIndicator,
   RefreshControl,
   StatusBar,
+  Pressable,
 } from 'react-native';
-import { BookOpen, Sparkles, Wrench, AlertTriangle } from 'lucide-react-native';
-import { changelogService } from '../lib/changelogService';
+import { BookOpen } from 'lucide-react-native';
+import { changelogService, type Changelog } from '../lib/changelogService';
 import ChangelogItem from '../components/ChangelogItem';
 import { Logger } from '../lib/logger';
 
-interface ChangelogData {
-  id: string;
-  version: string;
-  title: string;
-  description?: string;
-  release_notes?: string;
-  features?: string[];
-  bug_fixes?: string[];
-  known_issues?: string[];
-  release_date: string;
-  is_critical: boolean;
-}
-
 export default function ChangelogScreen() {
-  const [changelogs, setChangelogs] = useState<ChangelogData[]>([]);
+  const [changelogs, setChangelogs] = useState<Changelog[]>([]);
+  const [loadError, setLoadError] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -36,7 +25,9 @@ export default function ChangelogScreen() {
     try {
       const data = await changelogService.getMostRecentChangelogs(20);
       setChangelogs(data);
+      setLoadError(false);
     } catch (error) {
+      setLoadError(true);
       Logger.error('Failed to load changelogs', error);
     } finally {
       setLoading(false);
@@ -55,10 +46,6 @@ export default function ChangelogScreen() {
     catch (error) { Logger.error('Failed to refresh changelogs', error); }
     finally { setRefreshing(false); }
   }, [loadChangelogs]);
-
-  const featureCount = changelogs.reduce((sum, item) => sum + (item.features?.length ?? 0), 0);
-  const fixCount = changelogs.reduce((sum, item) => sum + (item.bug_fixes?.length ?? 0), 0);
-  const issueCount = changelogs.reduce((sum, item) => sum + (item.known_issues?.length ?? 0), 0);
 
   if (loading && changelogs.length === 0) {
     return (
@@ -79,26 +66,18 @@ export default function ChangelogScreen() {
         </View>
         <Text className="text-[#7B8493] text-sm mt-1">New features, fixes and known issues across SkateQuest releases.</Text>
 
-        <View className="flex-row gap-2 mt-4">
-          <View className="flex-1 bg-[#10151D] border border-[#252D39] rounded-2xl p-3">
-            <Sparkles size={16} color="#C084FC" />
-            <Text className="text-white text-xl font-black mt-1">{featureCount}</Text>
-            <Text className="text-[#697383] text-[11px]">features</Text>
-          </View>
-          <View className="flex-1 bg-[#10151D] border border-[#252D39] rounded-2xl p-3">
-            <Wrench size={16} color="#4ADE80" />
-            <Text className="text-white text-xl font-black mt-1">{fixCount}</Text>
-            <Text className="text-[#697383] text-[11px]">fixes</Text>
-          </View>
-          <View className="flex-1 bg-[#10151D] border border-[#252D39] rounded-2xl p-3">
-            <AlertTriangle size={16} color="#FBBF24" />
-            <Text className="text-white text-xl font-black mt-1">{issueCount}</Text>
-            <Text className="text-[#697383] text-[11px]">known issues</Text>
-          </View>
-        </View>
       </View>
 
-      {changelogs.length === 0 ? (
+      {loadError && (
+        <View className="px-5 pb-4">
+          <Text accessibilityRole="alert" className="text-white">Couldn’t load release notes.</Text>
+          <Pressable accessibilityRole="button" onPress={handleRefresh} disabled={refreshing}>
+            <Text className="text-[#D2673D] py-2">{refreshing ? 'Retrying…' : 'Retry'}</Text>
+          </Pressable>
+        </View>
+      )}
+
+      {changelogs.length === 0 ? !loadError && (
         <View className="flex-1 items-center justify-center px-8">
           <View className="w-16 h-16 rounded-2xl bg-[#10151D] border border-[#252D39] items-center justify-center">
             <BookOpen size={28} color="#596271" />
@@ -114,13 +93,10 @@ export default function ChangelogScreen() {
             <View className="px-4 mb-3">
               <ChangelogItem
                 version={item.version}
-                title={item.title}
-                releaseDate={item.release_date}
-                description={item.description}
-                features={item.features}
-                bugFixes={item.bug_fixes}
-                knownIssues={item.known_issues}
-                isCritical={item.is_critical}
+                title={item.title ?? 'Release notes'}
+                releaseDate={item.published_at}
+                description={item.body ?? undefined}
+                isCritical={false}
                 expanded={expandedId === item.id}
                 onToggle={() => setExpandedId(expandedId === item.id ? null : item.id)}
               />

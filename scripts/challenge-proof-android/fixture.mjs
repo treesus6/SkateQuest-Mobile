@@ -1,65 +1,57 @@
-// Synthetic disposable local Auth and readback, not hosted or mocked.
+// Actual disposable Auth/PostgREST readback; not hosted data.
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {readFile,writeFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
-import {join} from 'node:path';
-const api=new URL(process.env.API_URL||'');
+import {join,dirname} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {execFileSync} from 'node:child_process';
+const api=new URL(process.env.API_URL||''),db=new URL(process.env.DB_URL||'');
 assert.equal(api.origin,'http://127.0.0.1:54321');assert.equal(api.pathname,'/');
+assert.equal(db.hostname,'127.0.0.1');assert.equal(db.port,'54322');
 const {createClient}=createRequire(join(process.env.CHECKOUT,'package.json'))('@supabase/supabase-js');
 const opts={auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}};
 const admin=createClient(api.origin,process.env.SERVICE_ROLE_KEY,opts);
 const ok=r=>{assert.ifError(r.error);return r.data;};
 const file=process.env.FIXTURE_STATE;assert(file.startsWith('/tmp/skq-proof-android-local-'));
-const stage=process.argv[2], evidence=process.env.EVIDENCE_DIR;
-const eventName='QA Winter Season';
-async function make(name){
- const suffix=randomUUID().replaceAll('-','').slice(0,12),email='sq'+suffix+'@example.com',password='SqProofQA42'+suffix;
- const {user}=ok(await admin.auth.admin.createUser({email,password,email_confirm:true,user_metadata:{username:name}}));
- const profile=ok(await admin.from('profiles').select('username,xp,level').eq('id',user.id).single());
- assert.deepEqual(profile,{username:name,xp:0,level:1});
- return {id:user.id,email,password,username:name};
-}
-async function login(a){
- const c=createClient(api.origin,process.env.ANON_KEY,opts);
- const session=ok(await c.auth.signInWithPassword({email:a.email,password:a.password}));assert.equal(session.user.id,a.id);
- return c;
-}
+const stage=process.argv[2],evidence=process.env.EVIDENCE_DIR;
+const fields='id,version,title,body,published_at';
+const list=c=>c.from('changelogs').select(fields).order('published_at',{ascending:false,nullsFirst:false});
 if(stage==='seed'){
- const owner=await make('sq_season_owner'),peer=await make('sq_season_peer');
- const now=Date.now();
- ok(await admin.from('seasonal_events').insert({name:eventName,description:'Synthetic QA only',start_date:new Date(now-3600000).toISOString(),end_date:new Date(now+3*86400000).toISOString(),rewards:{xp_multiplier:24}}));
- await writeFile(file,JSON.stringify({owner,peer}),{mode:0o600,flag:'wx'});
- console.log('Seeded 600-XP day-one synthetic season and two real local Auth accounts; no claims.');
+ const suffix=randomUUID().replaceAll('-','').slice(0,12),email='sq'+suffix+'@example.com',password='SqProofQA42'+suffix,username='sq_changelog_owner';
+ const {user}=ok(await admin.auth.admin.createUser({email,password,email_confirm:true,user_metadata:{username}}));
+ assert.equal(ok(await admin.from('profiles').select('username').eq('id',user.id).single()).username,username);
+ await writeFile(file,JSON.stringify({owner:{id:user.id,email,password,username}}),{mode:0o600,flag:'wx'});
 }else{
- const {owner,peer}=JSON.parse(await readFile(file,'utf8'));
- const [a,b]=await Promise.all([login(owner),login(peer)]);
- const event=ok(await a.from('seasonal_events').select('id,name,start_date,end_date,rewards').eq('name',eventName).single());
- assert.equal(event.rewards.xp_multiplier,24);
- assert.equal(Math.floor((Date.now()-Date.parse(event.start_date))/86400000),0);
- if(stage==='duplicate'){
-  const duplicate=ok(await a.rpc('claim_seasonal_reward',{p_event_id:event.id}));
-  assert.equal(duplicate.claimed,false);assert.equal(duplicate.day_number,1);
- }
- const claimQuery=(c,id)=>c.from('seasonal_reward_claims').select('id,event_id,claim_date,day_number,xp_awarded').eq('event_id',event.id).eq('user_id',id);
- const ledgerQuery=(c,id)=>c.from('xp_reward_ledger').select('reward_key,source,xp_amount,applied_at').eq('user_id',id).order('reward_key');
- const profileQuery=(c,id)=>c.from('profiles').select('id,xp,level').eq('id',id).single();
- const [claims,peerClaims,crossClaims,ledger,peerLedger,crossLedger,ownerProfile,peerProfile]=await Promise.all([
-  claimQuery(a,owner.id),claimQuery(b,peer.id),claimQuery(b,owner.id),ledgerQuery(a,owner.id),ledgerQuery(b,peer.id),ledgerQuery(b,owner.id),profileQuery(a,owner.id),profileQuery(b,peer.id)
- ]).then(rs=>rs.map(ok));
- await writeFile(join(evidence,stage+'.json'),JSON.stringify({event,claims,peerClaims,crossClaims,ledger,peerLedger,crossLedger,ownerProfile,peerProfile},null,2));
- if(stage!=='diagnostic'){
-  assert.deepEqual(peerClaims,[]);assert.deepEqual(crossClaims,[]);assert.deepEqual(peerLedger,[]);assert.deepEqual(crossLedger,[]);
-  assert.equal(peerProfile.xp,0);assert.equal(peerProfile.level,1);
-  if(stage==='before'){
-   assert.deepEqual(claims,[]);assert.deepEqual(ledger,[]);assert.equal(ownerProfile.xp,0);assert.equal(ownerProfile.level,1);
-  }else{
-   assert.equal(claims.length,1);const claim=claims[0];
-   assert.equal(claim.day_number,1);assert.equal(claim.xp_awarded,600);assert.equal(claim.claim_date,new Date().toISOString().slice(0,10));
-   assert.equal(ownerProfile.xp,600);assert.equal(ownerProfile.level,3);
-   assert.deepEqual(ledger.map(l=>l.xp_amount),[500,100]);assert(ledger.every(l=>l.applied_at&&l.source==='seasonal_reward'));
-   assert.deepEqual(ledger.map(l=>l.reward_key),[1,2].map(i=>'seasonal:'+event.id+':'+claim.claim_date+':'+i));
+ const {owner}=JSON.parse(await readFile(file,'utf8'));
+ const c=createClient(api.origin,process.env.ANON_KEY,opts);
+ assert.equal(ok(await c.auth.signInWithPassword({email:owner.email,password:owner.password})).user.id,owner.id);
+ if(stage==='before'){
+  const missing=await list(c);assert.equal(missing.error?.code,'PGRST205');assert.equal(missing.data,null);
+  console.log('PASS actual missing-table response PGRST205');
+ }else{
+  if(stage==='restore'){
+   execFileSync('psql',[process.env.DB_URL,'-X','--set=ON_ERROR_STOP=1','--single-transaction','-f',join(dirname(fileURLToPath(import.meta.url)),'changelog-overlay.sql')]);
+   let out;for(let i=0;i<30;i++){out=await list(c);if(!out.error)break;await new Promise(r=>setTimeout(r,1000))}
+   assert.deepEqual(ok(out),[]);
   }
+  if(stage==='publish'){
+   ok(await admin.from('changelogs').insert([
+    {version:'QA-2',title:'QA Winter Release',body:'QA real canonical release body',published_at:'2026-12-28T12:00:00Z'},
+    {version:'QA-1',title:null,body:null,published_at:null}
+   ]));
+  }
+  const rows=ok(await list(c));
+  const anon=createClient(api.origin,process.env.ANON_KEY,opts);
+  assert.deepEqual(ok(await list(anon)),[]);
+  if(stage==='restore')assert.deepEqual(rows,[]);
+  if(stage==='publish'||stage==='relaunch'){
+   assert.deepEqual(rows.map(r=>r.version),['QA-2','QA-1']);
+   assert.equal(rows[0].body,'QA real canonical release body');assert.equal(rows[1].published_at,null);
+   assert.equal(rows[1].title,null);assert.equal(rows[1].body,null);
+   const old=await c.from('changelogs').select('id,release_date');assert.equal(old.error?.code,'42703');
+  }
+  await writeFile(join(evidence,stage+'.json'),JSON.stringify(rows,null,2));
+  console.log('PASS actual authenticated changelog readback '+stage);
  }
- console.log('PASS separate authenticated seasonal readback '+stage);
 }

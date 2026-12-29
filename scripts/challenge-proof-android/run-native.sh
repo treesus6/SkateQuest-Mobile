@@ -12,6 +12,6 @@ cp /tmp/skq-proof-apk.sha256 /tmp/skq-proof-signer.txt /tmp/skq-proof-android-ma
 # Verify stable local key; no real account credentials are logged.
 test "$ANON_KEY" = "$(cat "$dir/public-anon-key")"
 bash "$HERE/build-hierarchy-probe.sh"
-echo '::notice title=Android seasonal reward QA::Exact #487 seasonal proposal and same screen blobs; separate authenticated readback; no browser UI or production.'
-if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then echo '## Android seasonal reward claim and cold-login QA (synthetic local backend)' >> "$GITHUB_STEP_SUMMARY"; fi
+echo '::notice title=Android release changelog QA::Exact #484 changelog source; separate authenticated readback; no browser UI or production.'
+if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then echo '## Android changelog error, retry, empty and cold-login QA (synthetic local backend)' >> "$GITHUB_STEP_SUMMARY"; fi
 python3 "$HERE/ui.py"
