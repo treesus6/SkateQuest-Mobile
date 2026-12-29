@@ -39,21 +39,23 @@ interface NearbySpot {
 
 export default function LiveCheckInScreen() {
   const { user } = useAuthStore();
-  const { spotId } = useLocalSearchParams<{ spotId?: string | string[] }>();
-  const fromMap = spotId !== undefined;
-  const routeSpotId = typeof spotId === 'string' ? spotId.trim() : '';
-
   const [checkins, setCheckins] = useState<CheckIn[]>([]);
   const [nearbySpots, setNearbySpots] = useState<NearbySpot[]>([]);
-  const [selectedSpotId, setSelectedSpotId] = useState('');
+  const [selectedCandidateId, setSelectedSpotId] = useState('');
   const [verifiedPosition, setVerifiedPosition] = useState<VerifiedCoordinates | null>(null);
   const [message, setMessage] = useState('');
   const [loading, setLoading] = useState(false);
   const [locating, setLocating] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const { spotId } = useLocalSearchParams<{ spotId?: string | string[] }>();
+  const fromMap = spotId !== undefined;
+  const routeSpotId = typeof spotId === 'string' ? spotId.trim() : '';
   const [mapSpotUnavailable, setMapSpotUnavailable] = useState(false);
-  const spotForSubmit = !fromMap || selectedSpotId === routeSpotId ? selectedSpotId : '';
-
+  const visibleNearbySpots = fromMap ? nearbySpots.filter(spot => spot.id === routeSpotId) : nearbySpots;
+  // The existing submit guard and button consume this single eligible ID.
+  // A stale route or in-flight location lookup must never enable submission.
+  const selectedSpotId = !locating && visibleNearbySpots.some(spot => spot.id === selectedCandidateId)
+    ? selectedCandidateId : '';
 
   useEffect(() => {
     void loadCheckins();
@@ -121,7 +123,7 @@ export default function LiveCheckInScreen() {
       Alert.alert('Sign in required', 'Sign in before checking in.');
       return;
     }
-    if (!spotForSubmit || !verifiedPosition || locating) {
+    if (!selectedSpotId || !verifiedPosition) {
       Alert.alert('Choose a real nearby spot', 'Use your location first, then choose the spot where you are skating.');
       return;
     }
@@ -130,7 +132,7 @@ export default function LiveCheckInScreen() {
       setLoading(true);
       const freshPosition = await getVerifiedCoordinates();
       const { data, error } = await supabase.rpc('verified_live_check_in', {
-        p_spot_id: spotForSubmit,
+        p_spot_id: selectedSpotId,
         p_latitude: freshPosition.latitude,
         p_longitude: freshPosition.longitude,
         p_message: message.trim() || null,
@@ -210,9 +212,9 @@ export default function LiveCheckInScreen() {
                   That map spot is not nearby. Move closer and try again.
                 </Text>
               )}
-              {nearbySpots.length > 0 ? (
+              {visibleNearbySpots.length > 0 ? (
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.spotChips}>
-                  {nearbySpots.slice(0, 20).map(spot => {
+                  {visibleNearbySpots.slice(0, 20).map(spot => {
                     const selected = selectedSpotId === spot.id;
                     return (
                       <TouchableOpacity key={spot.id} style={[s.spotChip, selected && s.spotChipActive]} onPress={() => setSelectedSpotId(spot.id)}>
@@ -234,9 +236,9 @@ export default function LiveCheckInScreen() {
                 multiline
               />
               <TouchableOpacity
-                style={[s.btn, (!spotForSubmit || locating || loading) && s.btnDis]}
+                style={[s.btn, (!selectedSpotId || loading) && s.btnDis]}
                 onPress={() => void checkIn()}
-                disabled={!spotForSubmit || locating || loading}
+                disabled={!selectedSpotId || loading}
               >
                 {loading ? <ActivityIndicator size="small" color="#fff" /> : <Send size={17} color="#fff" />}
                 <Text style={s.btnTxt}>{loading ? 'Verifying…' : "I'm skating here"}</Text>
