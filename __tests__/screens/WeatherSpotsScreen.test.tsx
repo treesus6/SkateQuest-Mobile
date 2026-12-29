@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, fireEvent, waitFor } from '@testing-library/react-native';
+import { render, fireEvent, waitFor, act } from '@testing-library/react-native';
 import { Linking, Platform } from 'react-native';
 import * as Location from 'expo-location';
 import WeatherSpotsScreen from '../../screens/WeatherSpotsScreen';
@@ -27,6 +27,7 @@ beforeEach(() => {
 afterEach(() => {
   global.fetch = originalFetch;
   jest.restoreAllMocks();
+  jest.useRealTimers();
 });
 
 describe('Weather Spots screen', () => {
@@ -64,6 +65,35 @@ describe('Weather Spots screen', () => {
     expect(Location.getCurrentPositionAsync).toHaveBeenNthCalledWith(2, { accuracy: Location.Accuracy.High, mayShowUserSettingsDialog: false });
     expect(global.fetch).toHaveBeenCalledWith(expect.stringContaining('latitude=45.63&longitude=-122.67'));
     expect(rpc).toHaveBeenCalledWith('get_nearby_spots', { lat: 45.63, lng: -122.67, radius_meters: 50000 });
+  });
+
+  it('recovers from a stalled Balanced request on Android without using a late location', async () => {
+    jest.useFakeTimers();
+    jest.replaceProperty(Platform, 'OS', 'android');
+    (Location.getProviderStatusAsync as jest.Mock).mockResolvedValueOnce({ locationServicesEnabled: true, gpsAvailable: true });
+    let completeBalanced!: (value: unknown) => void;
+    (Location.getCurrentPositionAsync as jest.Mock)
+      .mockReturnValueOnce(new Promise(resolve => { completeBalanced = resolve; }))
+      .mockResolvedValueOnce({ coords: { latitude: 45.63, longitude: -122.67 } });
+    rpc.mockResolvedValue({ data: [row], error: null });
+    const view = await render(<WeatherSpotsScreen />);
+    await waitFor(() => expect(Location.getCurrentPositionAsync).toHaveBeenCalledTimes(1));
+    await act(async () => { await jest.advanceTimersByTimeAsync(15_000); });
+    await waitFor(() => expect(view.getByText('Nearby park')).toBeTruthy());
+    expect(Location.getCurrentPositionAsync).toHaveBeenCalledTimes(2);
+    await act(async () => { completeBalanced({ coords: { latitude: 0, longitude: 0 } }); });
+    expect(rpc).toHaveBeenCalledTimes(1);
+    expect(rpc).toHaveBeenCalledWith('get_nearby_spots', { lat: 45.63, lng: -122.67, radius_meters: 50000 });
+  });
+
+  it('shows a recoverable message instead of spinning if the weather endpoint stalls', async () => {
+    jest.useFakeTimers();
+    (global.fetch as jest.Mock).mockReturnValueOnce(new Promise(() => {}));
+    const view = await render(<WeatherSpotsScreen />);
+    await waitFor(() => expect(global.fetch).toHaveBeenCalledTimes(1));
+    await act(async () => { await jest.advanceTimersByTimeAsync(15_000); });
+    await waitFor(() => expect(view.getByText('Weather request timed out. Try again.')).toBeTruthy());
+    expect(rpc).not.toHaveBeenCalled();
   });
 
   it('does not invent coordinates when Android GPS fallback also rejects', async () => {

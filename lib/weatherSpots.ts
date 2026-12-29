@@ -2,6 +2,26 @@ export const WEATHER_SPOT_RADIUS_METERS = 50000;
 const METERS_PER_MILE = 1609.344;
 const MAX_SPOTS = 20;
 
+// Bound UI waits without treating a delayed result as a successful fix.
+// The underlying native one-shot request may finish later; its result is ignored.
+export async function withWeatherDeadline<T>(
+  request: PromiseLike<T>,
+  durationMs: number,
+  message: string,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      request,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), durationMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 export interface WeatherSpot {
   id: string;
   name: string;

@@ -1,5 +1,5 @@
 import { describe, expect, it, jest } from '@jest/globals';
-import { loadNearbyWeatherSpots, WEATHER_SPOT_RADIUS_METERS } from '../../lib/weatherSpots';
+import { loadNearbyWeatherSpots, withWeatherDeadline, WEATHER_SPOT_RADIUS_METERS } from '../../lib/weatherSpots';
 
 const row = (id: string, meters: number) => ({
   id, name: id, latitude: 45.6, longitude: -122.6,
@@ -26,5 +26,29 @@ describe('Weather spots nearby contract', () => {
   it('returns empty results and rejects backend errors instead of inventing results', async () => {
     await expect(loadNearbyWeatherSpots(45.6, -122.6, async () => ({ data: [], error: null }))).resolves.toEqual([]);
     await expect(loadNearbyWeatherSpots(45.6, -122.6, async () => ({ data: null, error: { code: '42P01' } }))).rejects.toThrow('Nearby spots could not be loaded.');
+  });
+});
+
+
+describe('Weather request deadlines', () => {
+  it('propagates an actual result or rejection before the deadline', async () => {
+    await expect(withWeatherDeadline(Promise.resolve('actual'), 1000, 'timed out')).resolves.toBe('actual');
+    await expect(withWeatherDeadline(Promise.reject(new Error('provider failed')), 1000, 'timed out')).rejects.toThrow('provider failed');
+  });
+
+  it('rejects a stalled request and ignores a late result', async () => {
+    jest.useFakeTimers();
+    try {
+      let finish!: (value: string) => void;
+      const request = new Promise<string>(resolve => { finish = resolve; });
+      const result = withWeatherDeadline(request, 100, 'timed out');
+      const assertion = expect(result).rejects.toThrow('timed out');
+      await jest.advanceTimersByTimeAsync(100);
+      await assertion;
+      finish('late');
+      await expect(result).rejects.toThrow('timed out');
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

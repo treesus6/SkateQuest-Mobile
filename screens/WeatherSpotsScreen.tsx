@@ -12,7 +12,7 @@ import {
 import * as Location from 'expo-location';
 import { CloudSun, CloudRain, Cloud, MapPin, Star, Navigation } from 'lucide-react-native';
 import { spotsService } from '../lib/spotsService';
-import { loadNearbyWeatherSpots, type WeatherSpot } from '../lib/weatherSpots';
+import { loadNearbyWeatherSpots, withWeatherDeadline, type WeatherSpot } from '../lib/weatherSpots';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -120,6 +120,7 @@ export default function WeatherSpotsScreen() {
   const [weather, setWeather] = useState<WeatherData | null>(null);
   const [spots, setSpots] = useState<WeatherSpot[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadingMessage, setLoadingMessage] = useState('Checking your location...');
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [locationAction, setLocationAction] = useState<'app' | 'device' | null>(null);
@@ -127,6 +128,7 @@ export default function WeatherSpotsScreen() {
   const fetchAll = useCallback(async () => {
     setError(null);
     setLocationAction(null);
+    setLoadingMessage('Checking your location...');
     try {
       // 1. Location
       const { status } = await Location.requestForegroundPermissionsAsync();
@@ -147,18 +149,24 @@ export default function WeatherSpotsScreen() {
       let loc: Location.LocationObject;
       try {
         try {
-          loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+          loc = await withWeatherDeadline(
+            Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }),
+            15_000, 'Location request timed out.',
+          );
         } catch (err) {
           // A GPS-only Android device can reject the network-assisted settings
           // request even with location services on. Respect its current
           // settings, and ask the real provider for a fresh GPS-capable fix.
           if (Platform.OS !== 'android') throw err;
-          const provider = await Location.getProviderStatusAsync();
+          const provider = await withWeatherDeadline(Location.getProviderStatusAsync(), 5_000, 'Location provider status timed out.');
           if (!provider.locationServicesEnabled || !provider.gpsAvailable) throw err;
-          loc = await Location.getCurrentPositionAsync({
-            accuracy: Location.Accuracy.High,
-            mayShowUserSettingsDialog: false,
-          });
+          loc = await withWeatherDeadline(
+            Location.getCurrentPositionAsync({
+              accuracy: Location.Accuracy.High,
+              mayShowUserSettingsDialog: false,
+            }),
+            25_000, 'GPS location request timed out.',
+          );
         }
       } catch {
         setError('Unable to get your location. Check device location settings, then try again.');
@@ -168,15 +176,16 @@ export default function WeatherSpotsScreen() {
       const { latitude: lat, longitude: lon } = loc.coords;
 
       // 2. Weather
+      setLoadingMessage('Checking the weather...');
       const weatherUrl =
         `https://api.open-meteo.com/v1/forecast` +
         `?latitude=${lat}&longitude=${lon}` +
         `&current=temperature_2m,precipitation,weathercode` +
         `&temperature_unit=fahrenheit`;
 
-      const weatherRes = await fetch(weatherUrl);
+      const weatherRes = await withWeatherDeadline(fetch(weatherUrl), 15_000, 'Weather request timed out. Try again.');
       if (!weatherRes.ok) throw new Error('Weather API error');
-      const weatherJson = await weatherRes.json();
+      const weatherJson = await withWeatherDeadline(weatherRes.json(), 10_000, 'Weather response timed out. Try again.');
       const current = weatherJson.current;
       const condition = resolveCondition(current.weathercode);
 
@@ -189,7 +198,8 @@ export default function WeatherSpotsScreen() {
       setWeather(weatherData);
 
       // 3. Nearest spots, bounded geographically by the existing server RPC.
-      setSpots(await loadNearbyWeatherSpots(lat, lon, spotsService.getNearby));
+      setLoadingMessage('Loading nearby skate spots...');
+      setSpots(await withWeatherDeadline(loadNearbyWeatherSpots(lat, lon, spotsService.getNearby), 15_000, 'Nearby spots request timed out. Try again.'));
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Something went wrong';
       setError(msg);
@@ -226,7 +236,7 @@ export default function WeatherSpotsScreen() {
       <View className="flex-1 items-center justify-center" style={{ backgroundColor: '#0a0a0a' }}>
         <ActivityIndicator size="large" color="#FF6B35" />
         <Text className="mt-4 text-base" style={{ color: '#666' }}>
-          Checking the weather...
+          {loadingMessage}
         </Text>
       </View>
     );
