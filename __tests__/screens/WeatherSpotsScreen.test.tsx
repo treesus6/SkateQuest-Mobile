@@ -1,11 +1,13 @@
 import React from 'react';
 import { render, fireEvent, waitFor } from '@testing-library/react-native';
 import { Linking } from 'react-native';
+import * as Location from 'expo-location';
 import WeatherSpotsScreen from '../../screens/WeatherSpotsScreen';
 import { supabase } from '../../lib/supabase';
 
 jest.mock('expo-location', () => ({
   requestForegroundPermissionsAsync: jest.fn().mockResolvedValue({ status: 'granted' }),
+  hasServicesEnabledAsync: jest.fn().mockResolvedValue(true),
   getCurrentPositionAsync: jest.fn().mockResolvedValue({ coords: { latitude: 45.6, longitude: -122.6 } }),
   Accuracy: { Balanced: 3 },
 }));
@@ -17,6 +19,7 @@ const row = { id: 'park-1', name: 'Nearby park', latitude: 45.61, longitude: -12
 
 beforeEach(() => {
   jest.clearAllMocks();
+  (Location.hasServicesEnabledAsync as jest.Mock).mockResolvedValue(true);
   global.fetch = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ current: rain }) });
 });
 afterEach(() => {
@@ -25,6 +28,27 @@ afterEach(() => {
 });
 
 describe('Weather Spots screen', () => {
+  it('does not fetch weather or spots while device location is off, then retries with real coordinates', async () => {
+    (Location.hasServicesEnabledAsync as jest.Mock).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    rpc.mockResolvedValue({ data: [row], error: null });
+    const view = await render(<WeatherSpotsScreen />);
+    await waitFor(() => expect(view.getByText('Location services are off. Turn them on in device settings, then try again.')).toBeTruthy());
+    expect(Location.getCurrentPositionAsync).not.toHaveBeenCalled();
+    expect(global.fetch).not.toHaveBeenCalled();
+    expect(rpc).not.toHaveBeenCalled();
+    await fireEvent.press(view.getByText('Try Again'));
+    await waitFor(() => expect(view.getByText('Nearby park')).toBeTruthy());
+    expect(rpc).toHaveBeenCalledWith('get_nearby_spots', { lat: 45.6, lng: -122.6, radius_meters: 50000 });
+  });
+
+  it('offers actionable recovery after actual position acquisition rejects, without guessing coordinates', async () => {
+    (Location.getCurrentPositionAsync as jest.Mock).mockRejectedValueOnce(new Error('Location request failed due to unsatisfied device settings'));
+    const view = await render(<WeatherSpotsScreen />);
+    await waitFor(() => expect(view.getByText('Unable to get your location. Check device location settings, then try again.')).toBeTruthy());
+    expect(global.fetch).not.toHaveBeenCalled();
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
   it('uses the exact geographic RPC parameters and does not label rain results dry', async () => {
     rpc.mockResolvedValue({ data: [row], error: null });
     const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
