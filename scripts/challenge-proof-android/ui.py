@@ -447,20 +447,32 @@ def weather_visible(phase):
 def verify_forecast_retry(phase,outcome,expected_spot):
     if outcome!='unavailable':
         return
-    # Preserve and assert actual nearby results BEFORE retry. A provider
-    # outage cannot be counted as a successful forecast.
-    for _ in range(2):
-        adb('shell','input','swipe','450','650','450','1800','350')
-    wait(expected_spot,attempts=20,scroll=True)
+    # Nearest/empty text and the Retry button are above the fold in this
+    # fixture. Do not swipe down at the top: RefreshControl can fetch again
+    # and remove the button before an explicit Retry tap.
+    wait(expected_spot,attempts=20)
     checkpoint(phase+'-nearby-during-forecast-outage')
-    for _ in range(2):
-        adb('shell','input','swipe','450','650','450','1800','350')
-    tap_visible_action('Retry weather')
+    try:
+        tap_visible_action('Retry weather',attempts=1)
+    except AssertionError as exc:
+        if str(exc)!='No tappable visible action: Retry weather':
+            raise
+        # A real forecast may have recovered between snapshots. Preserve
+        # that evidence but do not claim the explicit action was tested.
+        raw=ui()
+        if weather_outcome(list(ET.fromstring(raw).iter('node')))!='forecast':
+            raise
+        evidence_xml(phase+'-forecast-before-retry.xml',raw)
+        wait(expected_spot,attempts=20)
+        checkpoint(phase+'-forecast-before-retry')
+        print('QA '+phase+': actual forecast recovered before Retry tap; explicit Retry not verified',flush=True)
+        return
     retry=weather_visible(phase+'-retry')
-    wait(expected_spot,attempts=20,scroll=True)
+    wait(expected_spot,attempts=20)
     checkpoint(phase+'-retry-nearby')
     if retry!='forecast':
         raise AssertionError('Actual nearby spots recovered; real forecast still unavailable after Retry: '+phase)
+    print('PASS actual Retry weather tap and real forecast: '+phase,flush=True)
 
 def main():
     assert_boot_ready()
@@ -486,13 +498,13 @@ def main():
     launch_foreground('weather-spots')
     outcome=weather_visible('populated')
     wait('QA Nearest Spot',attempts=20)
+    verify_forecast_retry('populated',outcome,'QA Nearest Spot')
     wait('QA Second Spot',attempts=12,scroll=True)
     checkpoint('nearest-and-second')
     wait('Shelter unknown',attempts=12)
     wait('QA Third Spot',attempts=12,scroll=True)
     wait('No rating',attempts=12,scroll=True)
     checkpoint('third-no-rating')
-    verify_forecast_retry('populated',outcome,'QA Nearest Spot')
     # Distinct cold restart with the same authenticated disposable account.
     adb('shell','am','force-stop',PACKAGE)
     geo()

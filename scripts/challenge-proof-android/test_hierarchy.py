@@ -14,7 +14,7 @@ source=Path(__file__).with_name('ui.py').read_text()
 tree=ast.parse(source)
 needed=[]
 for n in tree.body:
-    if isinstance(n, ast.FunctionDef) and n.name in ('probe_ui','ui','fresh_ui','dismiss_location_off_warning','weather_outcome'):
+    if isinstance(n, ast.FunctionDef) and n.name in ('probe_ui','ui','fresh_ui','dismiss_location_off_warning','weather_outcome','verify_forecast_retry'):
         needed.append(n)
     if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id in ('_use_idle_free_probe','PROBE_COMPONENT') for t in n.targets):
         needed.append(n)
@@ -112,5 +112,33 @@ class Hierarchy(unittest.TestCase):
         self.assertEqual(self.env['weather_outcome'](nodes[3:]),'forecast')
         nodes=[ET.Element('node',package='android',text=x) for x in ('43°F','Cloudy')]
         self.assertIsNone(self.env['weather_outcome'](nodes))
+
+    def test_retry_weather_no_swipe_and_nearby_preserved(self):
+        self.env.update(wait=Mock(),checkpoint=Mock(),tap_visible_action=Mock(),weather_visible=Mock(return_value='forecast'))
+        self.env['verify_forecast_retry']('populated','unavailable','QA Nearest Spot')
+        self.env['tap_visible_action'].assert_called_once_with('Retry weather',attempts=1)
+        self.env['weather_visible'].assert_called_once_with('populated-retry')
+        self.adb.assert_not_called()
+
+    def test_forecast_recovered_before_tap_is_not_explicit_retry(self):
+        raw='<hierarchy><node package="com.treesus6.skatequest" text="43°F"/><node package="com.treesus6.skatequest" text="Cloudy"/></hierarchy>'
+        self.env.update(wait=Mock(),checkpoint=Mock(),tap_visible_action=Mock(side_effect=AssertionError('No tappable visible action: Retry weather')),weather_visible=Mock(),ui=Mock(return_value=raw))
+        self.env['verify_forecast_retry']('populated','unavailable','QA Nearest Spot')
+        self.env['weather_visible'].assert_not_called()
+        self.env['evidence_xml'].assert_called_once_with('populated-forecast-before-retry.xml',raw)
+        self.adb.assert_not_called()
+
+    def test_missing_retry_with_no_forecast_fails_closed(self):
+        self.env.update(wait=Mock(),checkpoint=Mock(),tap_visible_action=Mock(side_effect=AssertionError('No tappable visible action: Retry weather')),weather_visible=Mock(),ui=Mock(return_value=FRESH))
+        with self.assertRaisesRegex(AssertionError,'No tappable visible action'):
+            self.env['verify_forecast_retry']('populated','unavailable','QA Nearest Spot')
+        self.env['weather_visible'].assert_not_called()
+        self.adb.assert_not_called()
+
+    def test_still_unavailable_after_tap_remains_failure(self):
+        self.env.update(wait=Mock(),checkpoint=Mock(),tap_visible_action=Mock(),weather_visible=Mock(return_value='unavailable'))
+        with self.assertRaisesRegex(AssertionError,'real forecast still unavailable'):
+            self.env['verify_forecast_retry']('populated','unavailable','QA Nearest Spot')
+        self.adb.assert_not_called()
 
 if __name__=='__main__': unittest.main()
