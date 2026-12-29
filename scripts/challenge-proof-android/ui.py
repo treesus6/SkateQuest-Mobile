@@ -308,14 +308,35 @@ def reset_login(account):
         raise AssertionError('Could not clear disposable app state')
     login(account)
 
-def geo():
+def geo(enabled=True):
     adb('shell','pm','grant',PACKAGE,'android.permission.ACCESS_COARSE_LOCATION')
     adb('shell','pm','grant',PACKAGE,'android.permission.ACCESS_FINE_LOCATION')
-    adb('emu','geo','fix','-122.67','45.63')
+    adb('shell','cmd','location','set-location-enabled',str(enabled).lower(),'--user','0')
+    actual=adb('shell','cmd','location','is-location-enabled','--user','0').strip()
+    assert actual==str(enabled).lower(), 'Location state not established'
+    if enabled: adb('emu','geo','fix','-122.67','45.63')
+
+def open_settings_and_enable():
+    tap_visible_action('Open Location Settings')
+    for _ in range(15):
+        focus=adb('shell','dumpsys','activity','activities')
+        if any('com.android.settings/' in line for line in focus.splitlines() if 'topResumedActivity' in line or 'mResumedActivity' in line):
+            (EVIDENCE/'settings-foreground.txt').write_text('\n'.join(line for line in focus.splitlines() if 'topResumedActivity' in line or 'mResumedActivity' in line))
+            break
+        time.sleep(1)
+    else: raise AssertionError('Location Settings did not become foreground')
+    geo(True)
+    adb('shell','input','keyevent','4')
+    wait('Try Again',attempts=15)
+    tap_visible_action('Try Again')
 
 def weather_visible():
     for _ in range(32):
-        nodes=list(ET.fromstring(ui()).iter('node'))
+        adb('emu','geo','fix','-122.67','45.63')
+        try: nodes=list(ET.fromstring(ui()).iter('node'))
+        except (ET.ParseError,subprocess.SubprocessError):
+            time.sleep(2)
+            continue
         if any((n.get('text') or '')=="Couldn't load data" for n in nodes):
             checkpoint('weather-error')
             raise AssertionError('Actual weather or geography input failed; inspect UI evidence')
@@ -332,8 +353,12 @@ def main():
     adb('install','-r',APK)
     readback('before')
     reset_login(STATE['owner'])
-    geo()
+    geo(False)
     launch_foreground('weather-spots')
+    wait('Location services are off. Turn them on in device settings, then try again.',attempts=20)
+    wait('Open Location Settings')
+    checkpoint('location-off')
+    open_settings_and_enable()
     weather_visible()
     wait('No spots found nearby',attempts=20,scroll=True)
     checkpoint('actual-empty')
@@ -351,7 +376,7 @@ def main():
     checkpoint('third-no-rating')
     readback('relaunch')
     (EVIDENCE/'emulator-location.txt').write_text('Synthetic emulator GPS supplied: lat=45.63 lng=-122.67\n')
-    print('PASS real Android GPS/Weather endpoint and disposable PostGIS nearest spots, unknown shelter, null rating and fresh login.')
+    print('PASS actual Android location-off settings action and Retry; enabled GPS/Weather endpoint and disposable PostGIS nearest spots, unknown shelter, null rating and fresh login.')
 
 try:
     main()

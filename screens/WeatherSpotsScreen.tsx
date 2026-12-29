@@ -6,6 +6,7 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   Linking,
+  Platform,
   RefreshControl,
 } from 'react-native';
 import * as Location from 'expo-location';
@@ -121,20 +122,36 @@ export default function WeatherSpotsScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [locationAction, setLocationAction] = useState<'app' | 'device' | null>(null);
 
   const fetchAll = useCallback(async () => {
     setError(null);
+    setLocationAction(null);
     try {
       // 1. Location
       const { status } = await Location.requestForegroundPermissionsAsync();
       if (status !== 'granted') {
         setError('Location permission denied. Please enable it in settings.');
+        setLocationAction('app');
         setLoading(false);
         setRefreshing(false);
         return;
       }
 
-      const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+      if (!(await Location.hasServicesEnabledAsync())) {
+        setError('Location services are off. Turn them on in device settings, then try again.');
+        setLocationAction('device');
+        return;
+      }
+
+      let loc: Location.LocationObject;
+      try {
+        loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+      } catch {
+        setError('Unable to get your location. Check device location settings, then try again.');
+        setLocationAction('device');
+        return;
+      }
       const { latitude: lat, longitude: lon } = loc.coords;
 
       // 2. Weather
@@ -178,6 +195,18 @@ export default function WeatherSpotsScreen() {
     fetchAll();
   };
 
+  const openLocationSettings = async () => {
+    try {
+      if (locationAction === 'device' && Platform.OS === 'android') {
+        await Linking.sendIntent('android.settings.LOCATION_SOURCE_SETTINGS');
+      } else {
+        await Linking.openSettings();
+      }
+    } catch {
+      setError('Open location settings manually, then return and try again.');
+    }
+  };
+
   // ── Render: loading ──
   if (loading) {
     return (
@@ -199,6 +228,18 @@ export default function WeatherSpotsScreen() {
         <Text className="mt-2 text-center text-sm" style={{ color: '#666' }}>
           {error}
         </Text>
+        {locationAction && Platform.OS !== 'web' && (
+          <TouchableOpacity
+            onPress={openLocationSettings}
+            accessibilityRole="button"
+            className="mt-4 rounded-xl px-6 py-3"
+            style={{ backgroundColor: '#374151' }}
+          >
+            <Text className="text-white font-bold">
+              {locationAction === 'device' ? 'Open Location Settings' : 'Open App Settings'}
+            </Text>
+          </TouchableOpacity>
+        )}
         <TouchableOpacity
           onPress={() => { setLoading(true); fetchAll(); }}
           className="mt-6 rounded-xl px-6 py-3"
