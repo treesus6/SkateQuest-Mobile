@@ -137,22 +137,44 @@ def enter(label,value,kind,**kwargs):
     elif after!=expected:
         raise AssertionError('Fixture input value did not match: '+kind)
 
+def ime_shown(stage,attempts=3):
+    # A transient read-only ADB failure is not a hidden keyboard. Require an
+    # explicit, unambiguous state; never send BACK on failed/unknown diagnostics.
+    for attempt in range(attempts):
+        try:
+            ime=adb('shell','dumpsys','input_method')
+            states=set(re.findall(r'\bmInputShown\s*=\s*(true|false)\b',ime))
+            if len(states)!=1:
+                raise subprocess.SubprocessError('IME state absent or ambiguous')
+            return states=={'true'}
+        except subprocess.SubprocessError as exc:
+            print(f'QA {stage}: IME diagnostic attempt {attempt+1}/{attempts} failed ({type(exc).__name__})',flush=True)
+            if attempt==attempts-1:
+                raise AssertionError(f'{stage}: IME diagnostic unavailable; no further keyboard action attempted') from exc
+            time.sleep(1)
+
+def require_form_foreground(stage):
+    raw=fresh_ui()
+    evidence_xml(f'{stage}.xml',raw)
+    focus,resumed=focus_snapshot()
+    if not any(PACKAGE+'/.MainActivity' in line for line in resumed) or not any(n.get('package')==PACKAGE for n in ET.fromstring(raw).iter('node')):
+        raise AssertionError(f'{stage}: SkateQuest not foreground')
+    return raw
+
 def dismiss_keyboard_if_visible(stage):
     # A bare BACK exits a cold-start deep link when no IME is showing.
-    ime=adb('shell','dumpsys','input_method')
-    shown=bool(re.search(r'\bmInputShown\s*=\s*true\b',ime))
+    shown=ime_shown(stage)
     print(f'QA {stage}: IME shown={shown}',flush=True)
     if shown:
-        raw=ui()
-        evidence_xml(f'{stage}-before-ime-back.xml',raw)
-        if not any(n.get('package')==PACKAGE for n in ET.fromstring(raw).iter('node')):
-            raise AssertionError(f'{stage}: SkateQuest lost foreground before keyboard dismissal')
-        adb('shell','input','keyevent','4')
-        time.sleep(0.5)
-    raw=ui()
-    evidence_xml(f'{stage}-before-submit.xml',raw)
-    if not any(n.get('package')==PACKAGE for n in ET.fromstring(raw).iter('node')):
-        raise AssertionError(f'{stage}: SkateQuest lost foreground before form submit')
+        require_form_foreground(f'{stage}-before-ime-back')
+        # State may change while we obtain the foreground snapshot. Recheck
+        # immediately before input, and never retry the input itself.
+        if ime_shown(stage+'-pre-back'):
+            adb('shell','input','keyevent','4')
+            time.sleep(0.5)
+            if ime_shown(stage+'-after-back'):
+                raise AssertionError(f'{stage}: keyboard still visible after one dismissal')
+    require_form_foreground(f'{stage}-before-submit')
 
 def maybe_allow():
     for label in ('While using the app','Allow only while using the app','OK','Got it'):

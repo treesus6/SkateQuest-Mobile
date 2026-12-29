@@ -14,7 +14,7 @@ source=Path(__file__).with_name('ui.py').read_text()
 tree=ast.parse(source)
 needed=[]
 for n in tree.body:
-    if isinstance(n, ast.FunctionDef) and n.name in ('probe_ui','ui','fresh_ui','dismiss_location_off_warning','weather_outcome','verify_forecast_retry'):
+    if isinstance(n, ast.FunctionDef) and n.name in ('probe_ui','ui','fresh_ui','dismiss_location_off_warning','weather_outcome','verify_forecast_retry','ime_shown','require_form_foreground','dismiss_keyboard_if_visible'):
         needed.append(n)
     if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id in ('_use_idle_free_probe','PROBE_COMPONENT') for t in n.targets):
         needed.append(n)
@@ -140,5 +140,47 @@ class Hierarchy(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError,'real forecast still unavailable'):
             self.env['verify_forecast_retry']('populated','unavailable','QA Nearest Spot')
         self.adb.assert_not_called()
+
+
+    def ime_fixture(self, states, foreground=True):
+        self.env.update(fresh_ui=Mock(return_value=FRESH),focus_snapshot=Mock(return_value=([],['topResumedActivity=com.treesus6.skatequest/.MainActivity'] if foreground else ['topResumedActivity=android/.Other'])))
+        self.adb.side_effect=states
+
+    def test_ime_transient_adb_failure_then_hidden_never_back(self):
+        self.ime_fixture([subprocess.CalledProcessError(255,['adb']), 'mInputShown=false'])
+        self.env['dismiss_keyboard_if_visible']('auth')
+        self.assertEqual(self.adb.call_count,2)
+        self.env['time'].sleep.assert_called_once_with(1)
+
+    def test_ime_exhausted_or_ambiguous_never_back(self):
+        self.ime_fixture([subprocess.CalledProcessError(255,['adb']), 'missing', 'mInputShown=true mInputShown=false'])
+        with self.assertRaisesRegex(AssertionError,'IME diagnostic unavailable'):
+            self.env['dismiss_keyboard_if_visible']('auth')
+        self.assertEqual(self.adb.call_count,3)
+        self.env['fresh_ui'].assert_not_called()
+
+    def test_ime_visible_one_back_and_verified_hidden(self):
+        self.ime_fixture(['mInputShown=true','mInputShown=true','','mInputShown=false'])
+        self.env['dismiss_keyboard_if_visible']('auth')
+        self.assertEqual(self.adb.call_args_list[2].args,('shell','input','keyevent','4'))
+        self.assertEqual(self.adb.call_count,4)
+        self.assertEqual(self.env['focus_snapshot'].call_count,2)
+
+    def test_ime_disappears_during_foreground_check_no_back(self):
+        self.ime_fixture(['mInputShown=true','mInputShown=false'])
+        self.env['dismiss_keyboard_if_visible']('auth')
+        self.assertEqual(self.adb.call_count,2)
+
+    def test_ime_wrong_activity_no_back(self):
+        self.ime_fixture(['mInputShown=true'],foreground=False)
+        with self.assertRaisesRegex(AssertionError,'not foreground'):
+            self.env['dismiss_keyboard_if_visible']('auth')
+        self.assertEqual(self.adb.call_count,1)
+
+    def test_ime_still_visible_fails_without_repeating_back(self):
+        self.ime_fixture(['mInputShown=true','mInputShown=true','','mInputShown=true'])
+        with self.assertRaisesRegex(AssertionError,'still visible'):
+            self.env['dismiss_keyboard_if_visible']('auth')
+        self.assertEqual(self.adb.call_count,4)
 
 if __name__=='__main__': unittest.main()
