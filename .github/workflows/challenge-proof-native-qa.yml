@@ -1,6 +1,6 @@
 # Copy directory under scripts/challenge-proof-android in approved QA-only branch.
 # Manual only; no Play upload or OTA publishing.
-name: Android Crew Battles real-local QA
+name: Android seasonal reward real-local QA
 on:
   push:
     branches: [qa/challenge-native-real-local-20261225]
@@ -48,7 +48,7 @@ jobs:
         run: bash scripts/challenge-proof-android/prepare-local.sh seed
       - name: Enable KVM
         run: test -e /dev/kvm && sudo chmod 666 /dev/kvm
-      - name: Run Android Crew Battles and real peer Realtime vote
+      - name: Run Android seasonal claim and ledger readback
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -62,7 +62,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: crew-battles-native-QA-evidence
+          name: seasonal-reward-native-QA-evidence
           path: /tmp/skq-proof-android-evidence/
           if-no-files-found: warn
           retention-days: 7
