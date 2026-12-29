@@ -361,23 +361,42 @@ def open_settings_and_enable():
     assert capture_location_state('before-retry')=='true'
     tap_visible_action('Try Again')
 
-def weather_visible():
-    for _ in range(32):
+def weather_visible(phase):
+    # Distinct stage evidence for recovery, fresh login and relaunch.
+    # Allow the screen's bounded sequential request deadlines to settle.
+    last_stage=None
+    dismissed=False
+    for _ in range(50):
         adb('emu','geo','fix','-122.67','45.63')
-        try: nodes=list(ET.fromstring(ui()).iter('node'))
+        try:
+            raw=ui()
+            nodes=list(ET.fromstring(raw).iter('node'))
+            evidence_xml(phase+'-weather-progress.xml',raw)
         except (ET.ParseError,subprocess.SubprocessError):
             time.sleep(2)
             continue
+        if any(n.get('package')==PACKAGE and 'Dismiss beta notice' in labels(n) for n in nodes):
+            if not dismissed:
+                tap_visible_action('Dismiss beta notice')
+                dismissed=True
+                print('QA dismissed visible beta notice: '+phase,flush=True)
+            time.sleep(2)
+            continue
+        stages=('Checking your location...','Checking the weather...','Loading nearby skate spots...')
+        stage=next((n.get('text') for n in nodes if n.get('package')==PACKAGE and n.get('text') in stages),None)
+        if stage and stage!=last_stage:
+            print('QA '+phase+' stage: '+stage,flush=True)
+            last_stage=stage
         if any((n.get('text') or '')=="Couldn't load data" for n in nodes):
-            capture_location_state('weather-error')
-            checkpoint('weather-error')
-            raise AssertionError('Actual weather or geography input failed; inspect UI evidence')
+            capture_location_state(phase+'-weather-error')
+            checkpoint(phase+'-weather-error')
+            raise AssertionError('Actual weather or geography input failed: '+phase+'; inspect UI evidence')
         if any(re.fullmatch(r'-?\d+°F',n.get('text') or '') for n in nodes) and any((n.get('text') or '') in ('Sunny','Cloudy','Rainy') for n in nodes):
-            capture_location_state('weather-visible')
+            capture_location_state(phase+'-weather-visible')
             return
         time.sleep(2)
-    capture_location_state('weather-timeout')
-    raise AssertionError('Weather API data was not visible')
+    capture_location_state(phase+'-weather-timeout')
+    raise AssertionError('Weather API data was not visible: '+phase+'; last stage: '+str(last_stage))
 
 def main():
     assert_boot_ready()
@@ -393,14 +412,14 @@ def main():
     wait('Open Location Settings')
     checkpoint('location-off')
     open_settings_and_enable()
-    weather_visible()
+    weather_visible('recovery')
     wait('No spots found nearby',attempts=20,scroll=True)
     checkpoint('actual-empty')
     readback('publish')
     reset_login(STATE['owner'])
     geo()
     launch_foreground('weather-spots')
-    weather_visible()
+    weather_visible('populated')
     wait('QA Nearest Spot',attempts=20)
     wait('QA Second Spot',attempts=12,scroll=True)
     checkpoint('nearest-and-second')
@@ -408,6 +427,13 @@ def main():
     wait('QA Third Spot',attempts=12,scroll=True)
     wait('No rating',attempts=12,scroll=True)
     checkpoint('third-no-rating')
+    # Distinct cold restart with the same authenticated disposable account.
+    adb('shell','am','force-stop',PACKAGE)
+    geo()
+    launch_foreground('weather-spots')
+    weather_visible('cold-relaunch')
+    wait('QA Nearest Spot',attempts=20)
+    checkpoint('cold-relaunch-nearest')
     readback('relaunch')
     (EVIDENCE/'emulator-location.txt').write_text('Synthetic emulator GPS supplied: lat=45.63 lng=-122.67\n')
     print('PASS actual Android location-off settings action and Retry; enabled GPS/Weather endpoint and disposable PostGIS nearest spots, unknown shelter, null rating and fresh login.')
