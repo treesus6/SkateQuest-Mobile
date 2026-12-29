@@ -1,6 +1,6 @@
 # Optional manual runner if parent elects to add private fixture to repo.
 # Keep all scripts under scripts/challenge-proof-local/ in the checkout.
-name: Challenge proof (disposable local Supabase smoke)
+name: Verified/live skating mode switch (disposable PostGIS smoke)
 on:
   push:
     branches: [qa/challenge-actual-local-supabase-20261225]
@@ -28,5 +28,5 @@ jobs:
             sudo apt-get update -qq
             sudo apt-get install -y postgresql-client ffmpeg
           }
-      - name: Run real local backend smoke
+      - name: Run exact verified check-in and cruising API proof
         run: CHECKOUT="$PWD" bash scripts/challenge-proof-local/run-local.sh
