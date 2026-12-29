@@ -32,3 +32,13 @@ it('shows genuine empty state only for a successful empty response', async () =>
   await waitFor(() => expect(view.getByText('No release notes yet')).toBeTruthy());
   expect(view.queryByText('Retry')).toBeNull();
 });
+
+it('renders nullable canonical fields without inventing a title, body, or date', async () => {
+  jest.spyOn(changelogService, 'getMostRecentChangelogs').mockResolvedValue([{ ...fixture, title: null, body: null, published_at: null }]);
+  const view = await render(<ChangelogScreen />);
+  await waitFor(() => expect(view.getByText('Release notes')).toBeTruthy());
+  expect(view.getByText('Date unavailable')).toBeTruthy();
+  expect(view.queryByText(/1970/)).toBeNull();
+  await fireEvent.press(view.getByText('Release notes'));
+  expect(view.queryByText('Actual release body')).toBeNull();
+});

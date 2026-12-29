@@ -93,9 +93,9 @@ export default function ChangelogScreen() {
             <View className="px-4 mb-3">
               <ChangelogItem
                 version={item.version}
-                title={item.title}
+                title={item.title ?? 'Release notes'}
                 releaseDate={item.published_at}
-                description={item.body}
+                description={item.body ?? undefined}
                 isCritical={false}
                 expanded={expandedId === item.id}
                 onToggle={() => setExpandedId(expandedId === item.id ? null : item.id)}

@@ -5,9 +5,9 @@ import { ServiceError } from './serviceError';
 export interface Changelog {
   id: string;
   version: string;
-  title: string;
-  body: string;
-  published_at: string;
+  title: string | null;
+  body: string | null;
+  published_at: string | null;
 }
 
 export const changelogService = {
@@ -20,7 +20,7 @@ export const changelogService = {
       const { data, error } = await supabase
         .from('changelogs')
         .select('id,version,title,body,published_at')
-        .order('published_at', { ascending: false })
+        .order('published_at', { ascending: false, nullsFirst: false })
         .limit(1)
         .single();
 
@@ -37,7 +37,7 @@ export const changelogService = {
       const { data, error } = await supabase
         .from('changelogs')
         .select('id,version,title,body,published_at')
-        .order('published_at', { ascending: false })
+        .order('published_at', { ascending: false, nullsFirst: false })
         .limit(limit);
 
       if (error) throw error;
@@ -74,14 +74,14 @@ export const changelogService = {
         .single();
 
       if (versionError) throw versionError;
-      if (!versionData) throw new Error('Version not found');
+      if (!versionData?.published_at) throw new Error('Version publication date not available');
 
       // Get all changelogs after that date
       const { data, error } = await supabase
         .from('changelogs')
         .select('id,version,title,body,published_at')
         .gt('published_at', versionData.published_at)
-        .order('published_at', { ascending: false });
+        .order('published_at', { ascending: false, nullsFirst: false });
 
       if (error) throw error;
       return data || [];

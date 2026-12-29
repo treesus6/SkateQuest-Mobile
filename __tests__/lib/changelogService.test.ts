@@ -15,7 +15,7 @@ it('reads canonical fields, orders by published_at, and returns only successful 
  const q=query({data:[item],error:null});from.mockReturnValueOnce(q);
  await expect(changelogService.getMostRecentChangelogs(20)).resolves.toEqual([item]);
  expect(from).toHaveBeenCalledWith('changelogs');expect(q.select).toHaveBeenCalledWith(fields);
- expect(q.order).toHaveBeenCalledWith('published_at',{ascending:false});expect(q.limit).toHaveBeenCalledWith(20);
+ expect(q.order).toHaveBeenCalledWith('published_at',{ascending:false,nullsFirst:false});expect(q.limit).toHaveBeenCalledWith(20);
  const empty=query({data:[],error:null});from.mockReturnValueOnce(empty);
  await expect(changelogService.getMostRecentChangelogs()).resolves.toEqual([]);
  const fail=query({data:null,error:{code:'42703'}});from.mockReturnValueOnce(fail);
@@ -24,7 +24,7 @@ it('reads canonical fields, orders by published_at, and returns only successful 
 it('keeps latest and exact-version reads on the real columns',async()=>{
  const latest=query({data:item,error:null});from.mockReturnValueOnce(latest);
  await expect(changelogService.getLatestChangelog()).resolves.toEqual(item);
- expect(latest.select).toHaveBeenCalledWith(fields);expect(latest.order).toHaveBeenCalledWith('published_at',{ascending:false});
+ expect(latest.select).toHaveBeenCalledWith(fields);expect(latest.order).toHaveBeenCalledWith('published_at',{ascending:false,nullsFirst:false});
  const exact=query({data:item,error:null});from.mockReturnValueOnce(exact);
  await expect(changelogService.getChangelogByVersion('1.2.3')).resolves.toEqual(item);
  expect(exact.eq).toHaveBeenCalledWith('version','1.2.3');
@@ -34,4 +34,10 @@ it('uses published_at for releases after the selected version',async()=>{
  const second=query({data:[item],error:null});from.mockReturnValueOnce(first).mockReturnValueOnce(second);
  await expect(changelogService.getChangelogsSinceVersion('1.2.2')).resolves.toEqual([item]);
  expect(first.select).toHaveBeenCalledWith('published_at');expect(second.gt).toHaveBeenCalledWith('published_at',item.published_at);
+});
+
+it('does not use a null publication date as a since-version cutoff',async()=>{
+ const first=query({data:{published_at:null},error:null});from.mockReturnValueOnce(first);
+ await expect(changelogService.getChangelogsSinceVersion('1.2.2')).rejects.toMatchObject({code:'GET_SINCE_VERSION_FAILED'});
+ expect(first.gt).not.toHaveBeenCalled();expect(from).toHaveBeenCalledTimes(1);
 });

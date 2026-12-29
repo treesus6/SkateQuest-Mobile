@@ -4,14 +4,17 @@ import { ChevronDown, ChevronUp, AlertTriangle, CheckCircle, Bug } from 'lucide-
 import Card from './ui/Card';
 
 interface Props {
-  version: string; title: string; releaseDate: string;
+  version: string; title: string; releaseDate: string | null;
   description?: string; features?: string[]; bugFixes?: string[];
   knownIssues?: string[]; isCritical: boolean;
   expanded: boolean; onToggle: () => void;
 }
 
-function formatDate(dateStr: string) {
-  return new Date(dateStr).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
+function formatDate(dateStr: string | null) {
+  if (!dateStr) return 'Date unavailable';
+  const date = new Date(dateStr);
+  if (Number.isNaN(date.getTime())) return 'Date unavailable';
+  return date.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
 }
 
 export default function ChangelogItem({ version, title, releaseDate, description, features, bugFixes, knownIssues, isCritical, expanded, onToggle }: Props) {
