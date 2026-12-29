@@ -327,6 +327,18 @@ def geo(enabled=True):
     assert actual==str(enabled).lower(), 'Location state not established'
     if enabled: adb('emu','geo','fix','-122.67','45.63')
 
+def capture_location_state(label):
+    # Only the disposable AVD/synthetic account. Capture provider/permission
+    # evidence at app request time, not just the pre-install helper's state.
+    enabled=adb('shell','cmd','location','is-location-enabled','--user','0').strip()
+    providers=adb('shell','dumpsys','location')
+    package=adb('shell','dumpsys','package',PACKAGE)
+    permissions='\n'.join(line for line in package.splitlines()
+                          if 'ACCESS_FINE_LOCATION' in line or 'ACCESS_COARSE_LOCATION' in line)
+    (EVIDENCE/f'{label}-location-state.txt').write_text(
+        'enabled='+enabled+'\n'+permissions+'\n'+providers)
+    return enabled
+
 def open_settings_and_enable():
     tap_visible_action('Open Location Settings')
     for _ in range(15):
@@ -337,8 +349,16 @@ def open_settings_and_enable():
         time.sleep(1)
     else: raise AssertionError('Location Settings did not become foreground')
     geo(True)
+    assert capture_location_state('settings-enabled')=='true'
     adb('shell','input','keyevent','4')
     wait('Try Again',attempts=15)
+    for _ in range(15):
+        focus,resumed=focus_snapshot()
+        if any(PACKAGE+'/' in line for line in focus+resumed):
+            break
+        time.sleep(1)
+    else: raise AssertionError('SkateQuest did not return from Location Settings')
+    assert capture_location_state('before-retry')=='true'
     tap_visible_action('Try Again')
 
 def weather_visible():
@@ -349,11 +369,14 @@ def weather_visible():
             time.sleep(2)
             continue
         if any((n.get('text') or '')=="Couldn't load data" for n in nodes):
+            capture_location_state('weather-error')
             checkpoint('weather-error')
             raise AssertionError('Actual weather or geography input failed; inspect UI evidence')
         if any(re.fullmatch(r'-?\d+°F',n.get('text') or '') for n in nodes) and any((n.get('text') or '') in ('Sunny','Cloudy','Rainy') for n in nodes):
+            capture_location_state('weather-visible')
             return
         time.sleep(2)
+    capture_location_state('weather-timeout')
     raise AssertionError('Weather API data was not visible')
 
 def main():
