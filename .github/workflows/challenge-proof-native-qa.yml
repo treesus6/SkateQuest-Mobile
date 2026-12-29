@@ -36,6 +36,8 @@ jobs:
             sudo apt-get update -qq
             sudo apt-get install -y postgresql-client ffmpeg
           }
+      - name: Test fresh hierarchy handling before building
+        run: python3 scripts/challenge-proof-android/test_hierarchy.py
       - name: Stage isolated local Supabase and save local public key
         run: bash scripts/challenge-proof-android/prepare-local.sh init
       - name: Existing signed QA APK only (no upload)

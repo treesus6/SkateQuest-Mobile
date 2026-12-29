@@ -13,7 +13,7 @@ source=Path(__file__).with_name('ui.py').read_text()
 tree=ast.parse(source)
 needed=[]
 for n in tree.body:
-    if isinstance(n, ast.FunctionDef) and n.name in ('probe_ui','ui'):
+    if isinstance(n, ast.FunctionDef) and n.name in ('probe_ui','ui','fresh_ui'):
         needed.append(n)
     if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id in ('_use_idle_free_probe','PROBE_COMPONENT') for t in n.targets):
         needed.append(n)
@@ -27,7 +27,7 @@ class Hierarchy(unittest.TestCase):
         self.gateway=Mock()
         self.gateway.SubprocessError=subprocess.SubprocessError
         self.adb=Mock(return_value=FRESH)
-        self.env={'subprocess':self.gateway,'secrets':SimpleNamespace(token_hex=lambda n: NONCE),'base64':base64,'ET':ET,'adb':self.adb}
+        self.env={'subprocess':self.gateway,'secrets':SimpleNamespace(token_hex=lambda n: NONCE),'base64':base64,'ET':ET,'adb':self.adb,'time':SimpleNamespace(sleep=Mock())}
         exec(program,self.env)
     def response(self, text='', err='', returncode=0):
         return SimpleNamespace(stdout=text,stderr=err,returncode=returncode)
@@ -58,5 +58,25 @@ class Hierarchy(unittest.TestCase):
         for raw in ('<hierarchy/>','not xml'):
             self.gateway.run.return_value=self.successful_probe(raw=raw)
             with self.assertRaises(subprocess.SubprocessError): self.env['probe_ui']()
+
+    def test_route_transition_retries_empty_fresh_probe(self):
+        self.env['_use_idle_free_probe']=True
+        self.gateway.run.side_effect=[self.successful_probe(raw='<hierarchy/>'),self.successful_probe()]
+        self.assertEqual(self.env['fresh_ui'](),FRESH)
+        self.assertEqual(self.gateway.run.call_count,2)
+        self.env['time'].sleep.assert_called_once_with(1)
+    def test_route_transition_exhaustion_rejects_empty_snapshot(self):
+        self.env['_use_idle_free_probe']=True
+        self.gateway.run.return_value=self.successful_probe(raw='<hierarchy/>')
+        with self.assertRaises(subprocess.SubprocessError):
+            self.env['fresh_ui'](attempts=3)
+        self.assertEqual(self.gateway.run.call_count,3)
+        self.assertEqual(self.env['time'].sleep.call_count,2)
+    def test_route_transition_never_accepts_stale_nonce(self):
+        self.env['_use_idle_free_probe']=True
+        self.gateway.run.return_value=self.successful_probe(nonce='2'*32)
+        with self.assertRaises(subprocess.SubprocessError):
+            self.env['fresh_ui'](attempts=2)
+        self.assertEqual(self.gateway.run.call_count,2)
 
 if __name__=='__main__': unittest.main()

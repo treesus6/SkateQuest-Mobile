@@ -59,6 +59,17 @@ def ui():
         raise subprocess.SubprocessError('Fresh Android CLI hierarchy is empty')
     return raw
 
+def fresh_ui(attempts=6):
+    # Route transitions can briefly have no active accessibility root.
+    # Every retry obtains a new validated snapshot; never reuse old XML.
+    for attempt in range(attempts):
+        try:
+            return ui()
+        except (ET.ParseError, subprocess.SubprocessError):
+            if attempt == attempts - 1:
+                raise
+            time.sleep(1)
+
 def select_node(nodes,label,kind):
     expected=label.strip().casefold()
     for n in nodes:
@@ -194,7 +205,7 @@ def launch_foreground(route):
     launch(route)
     recovered=False
     for attempt in range(8):
-        raw=ui()
+        raw=fresh_ui()
         evidence_xml('latest-ui.xml',raw)
         nodes=list(ET.fromstring(raw).iter('node'))
         if any(n.get('package')=='android' and n.get('resource-id')=='android:id/aerr_close' for n in nodes):
@@ -225,7 +236,7 @@ def snap(name):
     (EVIDENCE/f'{name}.png').write_bytes(adb('exec-out','screencap','-p',binary=True))
 
 def checkpoint(label):
-    evidence_xml(f'{label}.xml',ui())
+    evidence_xml(f'{label}.xml',fresh_ui())
     snap(label)
 
 def readback(stage):
@@ -389,7 +400,7 @@ finally:
         snap('terminal')
         focus_snapshot()
         try:
-            evidence_xml('terminal-ui.xml',ui())
+            evidence_xml('terminal-ui.xml',fresh_ui())
         except Exception as err:
             print('Terminal fresh hierarchy unavailable:',type(err).__name__,file=sys.stderr)
         logs=adb('logcat','-d','-s','ReactNativeJS','AndroidRuntime')
