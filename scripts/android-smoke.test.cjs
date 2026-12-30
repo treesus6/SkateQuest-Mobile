@@ -31,6 +31,7 @@ else if (args === 'shell am force-stop com.android.launcher3') state.launcherRec
 else if (args.startsWith('shell cmd package resolve-activity ')) console.log('com.treesus6.skatequest/.MainActivity');
 else if (args === 'shell am start -W -n com.treesus6.skatequest/.MainActivity') {
   state.starts++;
+  state.focusReads = 0;
   state.alive = true;
   console.log(second() && process.env.FAKE_ANDROID_SCENARIO === 'start-error' ? 'Status: error' : 'Status: ok');
   console.log('LaunchState: COLD');
@@ -47,7 +48,8 @@ else if (args === 'shell am start -W -n com.treesus6.skatequest/.MainActivity') 
   const appAnr = scenario === 'app-anr' || (scenario === 'focus-shift' && state.focusReads >= 2);
   const similarLauncher = scenario === 'similar-launcher';
   // The activity can be resumed while a system ANR dialog covers it.
-  const overlay = second() && (process.env.FAKE_ANDROID_SCENARIO === 'system-dialog' ||
+  const transientOverlay = scenario === 'transient-dialog' && state.focusReads === 1;
+  const overlay = transientOverlay || second() && (process.env.FAKE_ANDROID_SCENARIO === 'system-dialog' ||
     (process.env.FAKE_ANDROID_SCENARIO === 'activity-dialog' && args === 'shell dumpsys activity activities') ||
     (process.env.FAKE_ANDROID_SCENARIO === 'window-dialog' && args === 'shell dumpsys window windows'));
   if (!(second() && (['missing-focus', 'input-focus', 'input-dialog'].includes(process.env.FAKE_ANDROID_SCENARIO) ||
@@ -63,7 +65,7 @@ else if (args === 'shell am start -W -n com.treesus6.skatequest/.MainActivity') 
   if (second() && process.env.FAKE_ANDROID_SCENARIO === 'logcat-error') { console.log('partial log before device disconnected'); process.exit(1); }
   if (!(second() && process.env.FAKE_ANDROID_SCENARIO === 'empty-logcat')) console.log('ActivityTaskManager: Displayed com.treesus6.skatequest/.MainActivity');
   if ((second() && process.env.FAKE_ANDROID_SCENARIO === 'fatal') || (process.env.FAKE_ANDROID_SCENARIO === 'launcher3-recovery-fatal' && state.launcherRecoveries > 0) || (process.env.FAKE_ANDROID_SCENARIO === 'launcher3-before-fatal' && state.launcherRecoveries === 0)) console.log('ReactNativeJS: TypeError: relaunch crashed');
-} else if (args === 'exec-out screencap -p') process.stdout.write(Buffer.alloc(1200, process.env.FAKE_ANDROID_SCENARIO === 'launcher3-recover' && !state.launcherRecoveries ? 2 : 1));
+} else if (args === 'exec-out screencap -p') process.stdout.write(Buffer.alloc(1200, (process.env.FAKE_ANDROID_SCENARIO === 'launcher3-recover' && !state.launcherRecoveries) || (process.env.FAKE_ANDROID_SCENARIO === 'transient-dialog' && (state.focusReads || 0) < 2) ? 2 : 1));
 else throw new Error('Unexpected adb command: ' + args);
 fs.writeFileSync(stateFile, JSON.stringify(state));
 `, { mode: 0o755 });
@@ -155,3 +157,13 @@ for (const [scenario, recoveries] of [['launcher3-physical', 0], ['launcher3-per
     } finally { run.cleanup(); }
   });
 }
+
+test('records the app after a transient launcher dialog clears, not the earlier covered screen', () => {
+  const run = runSmoke('transient-dialog');
+  try {
+    assert.equal(run.result.status, 0, run.result.stderr);
+    for (const directory of [run.evidence, path.join(run.evidence, 'skatequest-relaunch-evidence')]) {
+      assert.equal(fs.readFileSync(path.join(directory, 'skatequest-startup.png'))[0], 1);
+    }
+  } finally { run.cleanup(); }
+});
