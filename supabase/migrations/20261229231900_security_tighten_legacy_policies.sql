@@ -1,21 +1,30 @@
 -- Tighten legacy always-true policies found by the PR #495 contract tests.
 -- Permissive policies are OR-combined, so a single USING (true) write policy
 -- silently defeats every narrower policy on the same table.
+-- Guarded for live divergence verified 2026-12-29: content_moderation_queue,
+-- seasonal_user_progress and crew_leaderboard do not exist in Sk8_quest, and
+-- public.profiles has no role column there, so those sections no-op live and
+-- still apply on databases where the objects exist.
 
 -- content_moderation_queue: "Admins can manage moderation queue" was
 -- FOR ALL USING (true) with no role restriction, granting anon/authenticated
 -- full read/write/delete. The app only reads/updates as an admin
 -- (lib/moderationService.ts); inserts are a service-role/server concern.
-drop policy if exists "Admins can manage moderation queue" on public.content_moderation_queue;
-drop policy if exists "Admins can view moderation queue" on public.content_moderation_queue;
-drop policy if exists "Admins can update moderation decisions" on public.content_moderation_queue;
-create policy "Admins can view moderation queue"
-  on public.content_moderation_queue for select to authenticated
-  using (exists (select 1 from public.profiles where id = (select auth.uid()) and role = 'admin'));
-create policy "Admins can update moderation decisions"
-  on public.content_moderation_queue for update to authenticated
-  using (exists (select 1 from public.profiles where id = (select auth.uid()) and role = 'admin'))
-  with check (exists (select 1 from public.profiles where id = (select auth.uid()) and role = 'admin'));
+do $$
+begin
+  if to_regclass('public.content_moderation_queue') is not null then
+    execute 'drop policy if exists "Admins can manage moderation queue" on public.content_moderation_queue';
+    execute 'drop policy if exists "Admins can view moderation queue" on public.content_moderation_queue';
+    execute 'drop policy if exists "Admins can update moderation decisions" on public.content_moderation_queue';
+    if exists (
+      select 1 from information_schema.columns
+      where table_schema = 'public' and table_name = 'profiles' and column_name = 'role'
+    ) then
+      execute 'create policy "Admins can view moderation queue" on public.content_moderation_queue for select to authenticated using (exists (select 1 from public.profiles where id = (select auth.uid()) and role = ''admin''))';
+      execute 'create policy "Admins can update moderation decisions" on public.content_moderation_queue for update to authenticated using (exists (select 1 from public.profiles where id = (select auth.uid()) and role = ''admin'')) with check (exists (select 1 from public.profiles where id = (select auth.uid()) and role = ''admin''))';
+    end if;
+  end if;
+end $$;
 
 -- user_achievements: the 2026-07-19 fix replaced one always-true insert
 -- policy, but a second one ("System can create achievements") remained, so
@@ -35,8 +44,13 @@ create policy "Users can update their own achievements"
 -- authenticated user to update anyone's progress, and "Users manage own
 -- progress" (FOR ALL) let users write their own progress/tiers directly.
 -- Writes belong to security-definer RPCs / service role; clients only read.
-drop policy if exists "Service can update user progress" on public.seasonal_user_progress;
-drop policy if exists "Users manage own progress" on public.seasonal_user_progress;
+do $$
+begin
+  if to_regclass('public.seasonal_user_progress') is not null then
+    execute 'drop policy if exists "Service can update user progress" on public.seasonal_user_progress';
+    execute 'drop policy if exists "Users manage own progress" on public.seasonal_user_progress';
+  end if;
+end $$;
 
 -- Aggregate views must respect the caller's RLS (e.g. private profiles must
 -- not contribute XP) instead of running with the view owner's rights.
