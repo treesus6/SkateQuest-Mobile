@@ -1,0 +1,66 @@
+name: Launcher3 signed artifact replay (QA only)
+on:
+  push:
+    branches: [qa/android-launcher3-signed-smoke-20261230]
+    paths: ['.github/workflows/launcher3-artifact-replay.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 41809a8a7822bf357733b41b495deac37ae01c85
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v4
+      - name: Download exact prior signer-verified APK (no rebuild)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/launcher3-replay
+          gh api repos/treesus6/SkateQuest-Mobile/actions/artifacts/18224142460/zip > /tmp/launcher3-replay/source.zip
+          echo '35e3ca1dfb00e668ff7ef302eb8fe81f703b1901674cb9e9bb3237c217fd5e86  /tmp/launcher3-replay/source.zip' | sha256sum -c -
+          unzip -tq /tmp/launcher3-replay/source.zip
+          unzip -p /tmp/launcher3-replay/source.zip skatequest.apk > /tmp/skatequest.apk
+          sha256sum /tmp/skatequest.apk | tee /tmp/launcher3-replay/apk-sha256.txt
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          "$tools/apksigner" verify --verbose --print-certs /tmp/skatequest.apk > /tmp/launcher3-replay/signer.txt
+          actual="$(sed -n 's/^.*certificate SHA-256 digest: //p' /tmp/launcher3-replay/signer.txt | head -n1 | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          test "$actual" = '2fc959ad2a2940ba8b831b3b5250adcf45fb8148f9c83c50c3f84baa3c8a3a0b'
+          "$tools/aapt" dump badging /tmp/skatequest.apk > /tmp/launcher3-replay/badging.txt
+          grep -F "package: name='com.treesus6.skatequest' versionCode='55'" /tmp/launcher3-replay/badging.txt
+          if grep -F 'application-debuggable' /tmp/launcher3-replay/badging.txt; then exit 1; fi
+          git rev-parse HEAD | tee /tmp/launcher3-replay/harness-head.txt
+          printf '%s\n' 'Source run 52707385939, artifact 18224142460, APK source 931b655a3b98a52bd2fe0735753492e54ce39dcc' > /tmp/launcher3-replay/provenance.txt
+      - name: Enable KVM
+        run: |
+          if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm; else echo '::warning::KVM unavailable'; fi
+      - name: Replay actual cold and relaunch smoke without manufacturing ANR
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: default
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 3072M
+          heap-size: 384M
+          script: SMOKE_EVIDENCE_DIR=/tmp/launcher3-replay/smoke bash scripts/android-smoke.sh
+      - name: Upload replay evidence only
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: launcher3-artifact-replay-evidence
+          path: |
+            /tmp/launcher3-replay/*.txt
+            /tmp/launcher3-replay/smoke/
+          retention-days: 14
+          if-no-files-found: warn
