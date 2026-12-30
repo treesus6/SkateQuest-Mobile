@@ -13,6 +13,8 @@
  * This service is purely HTTP-based — no BLE required for media access.
  */
 
+import { File, Paths } from 'expo-file-system';
+
 const GOPRO_BASE_URL = 'http://10.5.5.9:8080';
 const GOPRO_MEDIA_URL = 'http://10.5.5.9:8080/gopro/media';
 const TIMEOUT_MS = 8000;
@@ -121,22 +123,19 @@ export async function downloadGoProClip(
   onProgress?: (progress: number) => void
 ): Promise<string | null> {
   try {
-    // Dynamically import expo-file-system to avoid hard dependency at module level
-    const FileSystem = await import('expo-file-system');
-    const destUri = `${(FileSystem as any).cacheDirectory ?? "/tmp/"}gopro_${item.filename}`;
+    // SDK 57: createDownloadResumable/cacheDirectory from the main entry throw
+    // at runtime; use File.createDownloadTask with Paths.cache instead.
+    const destination = new File(Paths.cache, `gopro_${item.filename}`);
 
-    const downloadResumable = FileSystem.createDownloadResumable(
-      item.downloadUrl,
-      destUri,
-      {},
-      progress => {
-        if (onProgress && progress.totalBytesExpectedToWrite > 0) {
-          onProgress(progress.totalBytesWritten / progress.totalBytesExpectedToWrite);
+    const task = File.createDownloadTask(item.downloadUrl, destination, {
+      onProgress: progress => {
+        if (onProgress && progress.totalBytes > 0) {
+          onProgress(progress.bytesWritten / progress.totalBytes);
         }
-      }
-    );
+      },
+    });
 
-    const result = await downloadResumable.downloadAsync();
+    const result = await task.downloadAsync();
     return result?.uri || null;
   } catch (err) {
     console.error('downloadGoProClip error:', err);

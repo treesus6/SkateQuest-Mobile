@@ -1,7 +1,6 @@
 import * as ImagePicker from 'expo-image-picker';
-import * as FileSystem from 'expo-file-system/legacy';
+import { File } from 'expo-file-system';
 import { supabase } from './supabase';
-import { decode } from 'base64-arraybuffer';
 import { Platform } from 'react-native';
 
 export interface UploadProgress {
@@ -107,9 +106,9 @@ export async function uploadToStorage(
     const response = Platform.OS === 'web' ? await fetch(uri) : null;
     if (response && !response.ok) throw new Error('The selected media could not be read.');
     const webBlob = response ? await response.blob() : null;
-    const base64 = webBlob
-      ? null
-      : await FileSystem.readAsStringAsync(uri, { encoding: 'base64' });
+    // SDK 57: the legacy readAsStringAsync/getInfoAsync entry points throw at
+    // runtime; read the picked file's bytes through the new File API instead.
+    const nativeBytes = webBlob ? null : await new File(uri).bytes();
     const contentType = webBlob?.type || '';
     const extFromType = contentType.split('/')[1]?.replace('quicktime', 'mov').replace('jpeg', 'jpg');
     const ext =
@@ -118,7 +117,7 @@ export async function uploadToStorage(
     const isVideo = ['mp4', 'mov', 'm4v', 'webm'].includes(normalizedExt);
     const filePath = `${folder}/${fileName}/${Date.now()}.${normalizedExt}`;
 
-    const body = webBlob ?? decode(base64!);
+    const body = webBlob ?? nativeBytes!;
     const { error } = await supabase.storage.from(bucket).upload(filePath, body, {
       contentType:
         contentType ||
@@ -153,16 +152,13 @@ export async function uploadImage(
   const bucket = folder === 'spot_photos' ? 'spot-photos' : 'skatetv-clips';
   const url = await uploadToStorage(uri, bucket, folder, fileName);
 
-  const fileSize = Platform.OS === 'web' ? (await (await fetch(uri)).blob()).size : null;
-  const fileInfo = Platform.OS === 'web' ? null : await FileSystem.getInfoAsync(uri);
+  const fileSize =
+    Platform.OS === 'web' ? (await (await fetch(uri)).blob()).size : new File(uri).size;
 
   return {
     url,
     type: 'photo',
-    fileSize:
-      fileInfo && fileInfo.exists && 'size' in fileInfo
-        ? fileInfo.size || 0
-        : Number(fileSize ?? 0),
+    fileSize: Number(fileSize ?? 0),
   };
 }
 
@@ -178,15 +174,11 @@ export async function uploadVideo(
   const url = await uploadToStorage(uri, 'skatetv-clips', folder, fileName);
 
   const webBlob = Platform.OS === 'web' ? await (await fetch(uri)).blob() : null;
-  const fileInfo = Platform.OS === 'web' ? null : await FileSystem.getInfoAsync(uri);
 
   return {
     url,
     type: 'video',
-    fileSize:
-      fileInfo && fileInfo.exists && 'size' in fileInfo
-        ? fileInfo.size || 0
-        : Number(webBlob?.size ?? 0),
+    fileSize: Number(webBlob?.size ?? new File(uri).size ?? 0),
     duration,
   };
 }
