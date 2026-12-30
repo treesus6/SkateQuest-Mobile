@@ -94,9 +94,12 @@ export default function ChangelogScreen() {
               <ChangelogItem
                 version={item.version}
                 title={item.title ?? 'Release notes'}
-                releaseDate={item.published_at}
-                description={item.body ?? undefined}
-                isCritical={false}
+                releaseDate={item.release_date ?? item.published_at}
+                description={[...new Set([item.body, item.description, item.release_notes].filter((note): note is string => Boolean(note)))].join('\n\n') || undefined}
+                features={item.features}
+                bugFixes={item.bug_fixes}
+                knownIssues={item.known_issues}
+                isCritical={item.is_critical ?? false}
                 expanded={expandedId === item.id}
                 onToggle={() => setExpandedId(expandedId === item.id ? null : item.id)}
               />

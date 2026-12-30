@@ -11,6 +11,8 @@ const mockResume = jest.fn();
 const mockLogTrick = jest.fn();
 const mockGoBack = jest.fn();
 
+jest.mock('expo-localization', () => ({ getCalendars: () => [{ timeZone: 'America/Los_Angeles' }] }));
+
 jest.mock('../../stores/useAuthStore', () => ({
   useAuthStore: () => ({ user: { id: 'skater-a' } }),
 }));
@@ -71,7 +73,7 @@ beforeEach(() => {
   mockPause.mockResolvedValue({ paused_total_seconds: 0 });
   mockResume.mockResolvedValue({ paused_total_seconds: 0 });
   mockRpc.mockImplementation((name: string) => {
-    if (name === 'start_skate_activity_session') return Promise.resolve(startRpcResult());
+    if (name === 'start_skate_activity_session_with_timezone' || name === 'start_skate_activity_session') return Promise.resolve(startRpcResult());
     if (name === 'finish_skate_activity_session')
       return Promise.resolve({
         data: { session_id: 's-1', duration_minutes: 5, xp_awarded: 10, trick_count: 1 },
@@ -84,9 +86,10 @@ beforeEach(() => {
 async function startSession(view: Awaited<ReturnType<typeof render>>) {
   await fireEvent.press(view.getByText('Start session'));
   await waitFor(() => expect(view.getByText('Pause')).toBeTruthy());
-  expect(mockRpc).toHaveBeenCalledWith('start_skate_activity_session', {
+  expect(mockRpc).toHaveBeenCalledWith('start_skate_activity_session_with_timezone', {
     p_spot_id: 'spot-1',
     p_spot_name: 'Downtown Plaza',
+    p_timezone: 'America/Los_Angeles',
   });
 }
 
@@ -219,4 +222,38 @@ describe('ActiveSessionScreen trick queue races (PR #434 P1)', () => {
     await fireEvent.press(view.getByText('Landed one?'));
     await waitFor(() => expect(mockLogTrick).toHaveBeenCalledTimes(1));
   });
+});
+
+describe('session start compatibility', () => {
+  it('falls back to the existing RPC only if the timezone RPC is missing', async () => {
+    mockRpc.mockResolvedValueOnce({data:null,error:{code:'PGRST202',message:'missing RPC'}});
+    const view = await render(<ActiveSessionScreen />);
+    await startSession(view);
+    expect(mockRpc).toHaveBeenCalledWith('start_skate_activity_session', {
+      p_spot_id: 'spot-1', p_spot_name: 'Downtown Plaza',
+    });
+  });
+  it('does not retry a refused session start with the old RPC', async () => {
+    mockRpc.mockResolvedValueOnce({data:null,error:{code:'42501',message:'denied'}});
+    const view = await render(<ActiveSessionScreen />);
+    await fireEvent.press(view.getByText('Start session'));
+    await waitFor(() => expect(mockAlert).toHaveBeenCalled());
+    expect(mockRpc).not.toHaveBeenCalledWith('start_skate_activity_session', expect.anything());
+  });
+});
+
+it('reports server-returned achievement names after saving, not before', async () => {
+  const view = await render(<ActiveSessionScreen />);
+  await startSession(view);
+  mockRpc.mockResolvedValueOnce({
+    data: { session_id:'s-1',duration_minutes:240,xp_awarded:120,trick_count:0,new_achievements:[{name:'Marathon Skater'}]},
+    error:null,
+  });
+  expect(mockAlert).not.toHaveBeenCalledWith('Session complete', expect.anything(), expect.anything());
+  await fireEvent.press(view.getByText('End'));
+  await waitFor(() => expect(view.getByText('Save & end')).toBeTruthy());
+  await fireEvent.press(view.getByText('Save & end'));
+  await waitFor(() => expect(mockAlert).toHaveBeenCalledWith(
+    'Session complete', expect.stringContaining('Unlocked: Marathon Skater'), expect.any(Array)
+  ));
 });

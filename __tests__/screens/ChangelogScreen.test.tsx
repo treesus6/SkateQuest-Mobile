@@ -42,3 +42,17 @@ it('renders nullable canonical fields without inventing a title, body, or date',
   await fireEvent.press(view.getByText('Release notes'));
   expect(view.queryByText('Actual release body')).toBeNull();
 });
+
+it('retains the structured notes restored by the compatibility migration', async () => {
+  jest.spyOn(changelogService, 'getMostRecentChangelogs').mockResolvedValue([{ ...fixture,
+    description: fixture.body, release_notes: 'Additional release note', features: ['New feature'],
+    bug_fixes: ['Repair'], known_issues: ['Known issue'], is_critical: true,
+  }]);
+  const view = await render(<ChangelogScreen />);
+  await waitFor(() => expect(view.getByText('Critical')).toBeTruthy());
+  await fireEvent.press(view.getByText('Fixture release'));
+  await waitFor(() => expect(view.getByText(/Actual release body\s+Additional release note/)).toBeTruthy());
+  expect(view.getByText('• New feature')).toBeTruthy();
+  expect(view.getByText('• Repair')).toBeTruthy();
+  expect(view.getByText('• Known issue')).toBeTruthy();
+});

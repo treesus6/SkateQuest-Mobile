@@ -8,6 +8,27 @@ export interface Changelog {
   title: string | null;
   body: string | null;
   published_at: string | null;
+  description?: string | null;
+  release_notes?: string | null;
+  features?: string[];
+  bug_fixes?: string[];
+  known_issues?: string[];
+  release_date?: string | null;
+  is_critical?: boolean;
+  released_by?: string | null;
+  platform?: string[];
+  created_at?: string;
+}
+
+const canonicalFields = 'id,version,title,body,published_at';
+const structuredFields = `${canonicalFields},description,release_notes,features,bug_fixes,known_issues,release_date,is_critical,platform,created_at`;
+
+// The Dec 30 additive migration restores structured notes. Older environments
+// may still have only the canonical columns. Retry only an undefined column;
+// do not disguise permission, transport or missing-table failures as empty data.
+async function readCompatible<T>(run: (fields: string) => PromiseLike<{ data: T | null; error: { code?: string } | null }>) {
+  const result = await run(structuredFields);
+  return result.error?.code === '42703' ? await run(canonicalFields) : result;
 }
 
 export const changelogService = {
@@ -17,12 +38,12 @@ export const changelogService = {
 
   async getLatestChangelog(): Promise<Changelog | null> {
     try {
-      const { data, error } = await supabase
+      const { data, error } = await readCompatible<Changelog>(fields => supabase
         .from('changelogs')
-        .select('id,version,title,body,published_at')
+        .select(fields)
         .order('published_at', { ascending: false, nullsFirst: false })
         .limit(1)
-        .single();
+        .single());
 
       if (error && error.code !== 'PGRST116') throw error;  // 116 = no rows
       return data || null;
@@ -34,11 +55,11 @@ export const changelogService = {
 
   async getMostRecentChangelogs(limit: number = 10): Promise<Changelog[]> {
     try {
-      const { data, error } = await supabase
+      const { data, error } = await readCompatible<Changelog[]>(fields => supabase
         .from('changelogs')
-        .select('id,version,title,body,published_at')
+        .select(fields)
         .order('published_at', { ascending: false, nullsFirst: false })
-        .limit(limit);
+        .limit(limit));
 
       if (error) throw error;
       return data || [];
@@ -50,11 +71,11 @@ export const changelogService = {
 
   async getChangelogByVersion(version: string): Promise<Changelog | null> {
     try {
-      const { data, error } = await supabase
+      const { data, error } = await readCompatible<Changelog>(fields => supabase
         .from('changelogs')
-        .select('id,version,title,body,published_at')
+        .select(fields)
         .eq('version', version)
-        .single();
+        .single());
 
       if (error && error.code !== 'PGRST116') throw error;  // 116 = no rows
       return data || null;
@@ -77,17 +98,97 @@ export const changelogService = {
       if (!versionData?.published_at) throw new Error('Version publication date not available');
 
       // Get all changelogs after that date
-      const { data, error } = await supabase
+      const { data, error } = await readCompatible<Changelog[]>(fields => supabase
         .from('changelogs')
-        .select('id,version,title,body,published_at')
+        .select(fields)
         .gt('published_at', versionData.published_at)
-        .order('published_at', { ascending: false, nullsFirst: false });
+        .order('published_at', { ascending: false, nullsFirst: false }));
 
       if (error) throw error;
       return data || [];
     } catch (error) {
       Logger.error('changelogService.getChangelogsSinceVersion failed', error);
       throw new ServiceError('Failed to get changelogs since version', 'GET_SINCE_VERSION_FAILED', error);
+    }
+  },
+
+  async getCriticalUpdates(): Promise<Changelog[]> {
+    try {
+      const { data, error } = await supabase
+        .from('changelogs')
+        .select('*')
+        .eq('is_critical', true)
+        .order('release_date', { ascending: false });
+
+      if (error) throw error;
+      return data || [];
+    } catch (error) {
+      Logger.error('changelogService.getCriticalUpdates failed', error);
+      throw new ServiceError('Failed to get critical updates', 'GET_CRITICAL_FAILED', error);
+    }
+  },
+
+  // =========================================================================
+  // ADMIN: CREATE/UPDATE CHANGELOGS
+  // =========================================================================
+
+  async createChangelog(
+    version: string,
+    title: string,
+    releaseDate: string,
+    description?: string,
+    releaseNotes?: string,
+    features?: string[],
+    bugFixes?: string[],
+    knownIssues?: string[],
+    isCritical: boolean = false,
+    platforms: string[] = ['ios', 'android']
+  ): Promise<Changelog> {
+    try {
+      const { data, error } = await supabase
+        .from('changelogs')
+        .insert({
+          version,
+          title,
+          release_date: releaseDate,
+          description,
+          release_notes: releaseNotes,
+          features,
+          bug_fixes: bugFixes,
+          known_issues: knownIssues,
+          is_critical: isCritical,
+          platform: platforms,
+        })
+        .select('*')
+        .single();
+
+      if (error) throw error;
+      if (!data) throw new Error('Failed to create changelog');
+      return data;
+    } catch (error) {
+      Logger.error('changelogService.createChangelog failed', error);
+      throw new ServiceError('Failed to create changelog', 'CREATE_CHANGELOG_FAILED', error);
+    }
+  },
+
+  async updateChangelog(
+    version: string,
+    updates: { title?: string; description?: string; release_notes?: string; is_critical?: boolean }
+  ): Promise<Changelog> {
+    try {
+      const { data, error } = await supabase
+        .from('changelogs')
+        .update(updates)
+        .eq('version', version)
+        .select('*')
+        .single();
+
+      if (error) throw error;
+      if (!data) throw new Error('Failed to update changelog');
+      return data;
+    } catch (error) {
+      Logger.error('changelogService.updateChangelog failed', error);
+      throw new ServiceError('Failed to update changelog', 'UPDATE_CHANGELOG_FAILED', error);
     }
   },
 
