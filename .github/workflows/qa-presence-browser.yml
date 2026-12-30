@@ -1,0 +1,78 @@
+name: Browser live skating (disposable Supabase)
+on:
+  push:
+    branches: [qa/challenge-actual-local-supabase-20261225]
+    paths: ['.github/workflows/qa-presence-browser.yml', 'scripts/presence-proof-browser/**']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      CI: '1'
+      EXPO_NO_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 6279179d0f69120ec61524d11f134913605e45ac
+          path: runtime
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 3b845f1a52cb27b83427c924473c5a126cc2e672
+          path: qa-fixture
+          sparse-checkout: scripts/challenge-proof-android
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.22.1'
+          cache: npm
+          cache-dependency-path: runtime/package-lock.json
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.79.0
+      - name: Install local browser and runtime dependencies
+        run: |
+          (cd runtime && npm ci)
+          python3 -m venv /tmp/skq-browser-env
+          /tmp/skq-browser-env/bin/pip install playwright==1.51.0
+          /tmp/skq-browser-env/bin/python -m playwright install chromium
+          command -v psql || { sudo apt-get update -qq && sudo apt-get install -y postgresql-client; }
+      - name: Start exact disposable Auth fixture, seed synthetic accounts
+        run: |
+          cd runtime
+          GITHUB_WORKSPACE="$PWD" bash "$GITHUB_WORKSPACE/qa-fixture/scripts/challenge-proof-android/prepare-local.sh" init
+          GITHUB_WORKSPACE="$PWD" bash "$GITHUB_WORKSPACE/qa-fixture/scripts/challenge-proof-android/prepare-local.sh" seed
+      - name: Export loopback-only web runtime and execute real browser UI
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$(cat /tmp/skq-proof-android-local.pointer)"
+          [[ "$dir" == /tmp/skq-proof-android-local-* && -d "$dir" ]]
+          source "$dir/local-status.env"
+          export API_URL DB_URL ANON_KEY SERVICE_ROLE_KEY
+          export CHECKOUT="$GITHUB_WORKSPACE/runtime" FIXTURE_STATE="$dir/fixture.json"
+          export FIXTURE_SCRIPT="$GITHUB_WORKSPACE/qa-fixture/scripts/challenge-proof-android/fixture.mjs"
+          export EVIDENCE_DIR=/tmp/skq-presence-browser-evidence
+          export EXPO_PUBLIC_SUPABASE_URL=http://127.0.0.1:54321 EXPO_PUBLIC_SUPABASE_ANON_KEY="$ANON_KEY"
+          export EXPO_PUBLIC_ENV=staging EXPO_PUBLIC_SENTRY_DSN='' EXPO_PUBLIC_POSTHOG_KEY='' EXPO_PUBLIC_POSTHOG_API_KEY=''
+          unset EXPO_PUBLIC_BASE_URL
+          mkdir -p "$EVIDENCE_DIR"
+          cd "$CHECKOUT"
+          npm run export:web
+          /tmp/skq-browser-env/bin/python "$GITHUB_WORKSPACE/scripts/presence-proof-browser/proof.py"
+      - name: Synthetic browser evidence only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-skating-browser-disposable-evidence
+          path: /tmp/skq-presence-browser-evidence/
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Destroy disposable stack
+        if: always()
+        run: |
+          cd runtime
+          GITHUB_WORKSPACE="$PWD" bash "$GITHUB_WORKSPACE/qa-fixture/scripts/challenge-proof-android/prepare-local.sh" stop
