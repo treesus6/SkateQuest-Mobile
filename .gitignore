@@ -17,7 +17,9 @@ ios/
 
 # EAS Build artifacts
 eas-build-*/
-.eas/
+.eas/*
+!.eas/workflows/
+!.eas/workflows/*.yml
 
 # Production
 dist/
