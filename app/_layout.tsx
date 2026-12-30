@@ -27,6 +27,7 @@ import { useMutationQueueStore } from '../stores/useMutationQueueStore';
 import { executeOfflineMutation } from '../lib/offlineMutationExecutor';
 import { startBackgroundSync, stopBackgroundSync } from '../lib/backgroundSync';
 import { initializeMapbox } from '../lib/mapboxSetup';
+import { installWebAlert } from '../lib/webAlert';
 import {
   buildAuthReturnPath,
   getAuthReturnPath,
@@ -63,6 +64,10 @@ SplashScreen.preventAutoHideAsync().catch(() => {});
 
 // Configure the native Mapbox SDK before any route can construct a MapView.
 initializeMapbox();
+
+// react-native-web's Alert.alert is a no-op; install a real web implementation
+// before any screen can show (or silently swallow) an alert. No-op on native.
+installWebAlert();
 
 function AuthGuard() {
   const { markInteractive } = useObserve();

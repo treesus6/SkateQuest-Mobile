@@ -56,6 +56,9 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "react-native-worklets"
         update-types: ["version-update:semver-major"]
+      # Expo SDK 57 pins worklets 0.11.4 (expo-doctor); 0.11.5 fails the quality gate.
+      - dependency-name: "react-native-worklets"
+        versions: [">=0.11.5"]
       - dependency-name: "typescript"
         update-types: ["version-update:semver-major"]
       - dependency-name: "eslint"

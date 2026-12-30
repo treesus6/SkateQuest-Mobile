@@ -219,7 +219,7 @@ jobs:
           APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)"
           test -x "$APKSIGNER"
           for apk in android/app/build/outputs/apk/release/*.apk; do
-            signer_output="$($APKSIGNER verify --verbose --print-certs "$apk")"
+            signer_output="$("$APKSIGNER" verify --verbose --print-certs "$apk")"
             printf '%s\n' "$signer_output"
             actual="$(printf '%s\n' "$signer_output" | sed -n 's/^.*certificate SHA-256 digest: //p' | head -n 1 | tr -d ':' | tr '[:lower:]' '[:upper:]' | sed 's/../&:/g; s/:$//')"
             if [ -z "$actual" ]; then

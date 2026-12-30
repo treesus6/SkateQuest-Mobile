@@ -206,7 +206,11 @@ export default function SpotOfTheDayScreenCurrent() {
                     {savingRsvp ? <ActivityIndicator color="#fff" size="small" /> : hasRsvp ? <Check color="#fff" size={17} /> : <MapPin color="#fff" size={17} />}
                     <Text style={s.rsvpText}>{hasRsvp ? 'I’M GOING' : 'SKATE TODAY'}</Text>
                   </TouchableOpacity>
-                  <TouchableOpacity style={s.share} onPress={() => void Share.share({ message: `Today’s SkateQuest spot is ${pick.spot.name}. Who’s skating?` })}><Share2 color="#CAD2DD" size={18} /></TouchableOpacity>
+                  <TouchableOpacity style={s.share} onPress={() =>
+                      void Share.share({ message: `Today’s SkateQuest spot is ${pick.spot.name}. Who’s skating?` }).catch(() =>
+                        Alert.alert('Could not share', 'Sharing is not available in this browser. Copy the spot name and send it to your crew.')
+                      )
+                    }><Share2 color="#CAD2DD" size={18} /></TouchableOpacity>
                 </View>
 
                 <Pressable style={s.open} onPress={() => navigation.navigate('SpotDetail', { spotId: pick.spot_id })}><Text style={s.openText}>OPEN FULL SPOT</Text></Pressable>
