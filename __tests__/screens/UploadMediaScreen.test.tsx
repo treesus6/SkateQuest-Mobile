@@ -10,8 +10,7 @@ const mockUpload = jest.fn();
 const mockGetPublicUrl = jest.fn();
 const mockInsert = jest.fn();
 const mockRpc = jest.fn();
-const mockRead = jest.fn();
-const mockInfo = jest.fn();
+const mockBytes = jest.fn();
 const mockFeed = jest.fn();
 let mockRoute: Record<string, string>;
 
@@ -20,7 +19,18 @@ jest.mock('expo-image-picker', () => ({
   MediaTypeOptions: { Videos: 'Videos' },
   UIImagePickerControllerQualityType: { Medium: 1 },
 }));
+// SDK 57: legacy readAsStringAsync/getInfoAsync throw at runtime (Tree hit
+// "Photo not saved" on device). Uploads must use the new File API; the legacy
+// entry point is mocked to throw so any regression fails here first.
 jest.mock('expo-file-system', () => ({
+  File: class MockFile {
+    uri: string;
+    size = 3;
+    constructor(uri: string) {
+      this.uri = uri;
+    }
+    bytes = (...args: unknown[]) => mockBytes(...args);
+  },
   readAsStringAsync: jest.fn(async () => {
     throw new Error('Method readAsStringAsync imported from "expo-file-system" is deprecated.');
   }),
@@ -29,8 +39,12 @@ jest.mock('expo-file-system', () => ({
   }),
 }));
 jest.mock('expo-file-system/legacy', () => ({
-  readAsStringAsync: (...args: unknown[]) => mockRead(...args),
-  getInfoAsync: (...args: unknown[]) => mockInfo(...args),
+  readAsStringAsync: jest.fn(async () => {
+    throw new Error('expo-file-system/legacy must not be used; migrate to the File API.');
+  }),
+  getInfoAsync: jest.fn(async () => {
+    throw new Error('expo-file-system/legacy must not be used; migrate to the File API.');
+  }),
 }));
 jest.mock('../../stores/useAuthStore', () => ({
   useAuthStore: () => ({ user: { id: 'skater-a' } }),
@@ -83,8 +97,7 @@ beforeEach(() => {
     canceled: false,
     assets: [{ uri: nativeUri }],
   });
-  mockRead.mockResolvedValue('AAEC');
-  mockInfo.mockResolvedValue({ exists: true, size: 3 });
+  mockBytes.mockResolvedValue(new Uint8Array([0, 1, 2]));
   mockUpload.mockResolvedValue({ error: null });
   mockGetPublicUrl.mockReturnValue({ data: { publicUrl: 'https://example.test/proof.mp4' } });
   mockRpc.mockResolvedValue({ data: null, error: null });

@@ -1,5 +1,5 @@
 import { supabase } from './supabase';
-import * as FileSystem from 'expo-file-system/legacy';
+import { File } from 'expo-file-system';
 import { Platform } from 'react-native';
 
 export type UploadBucket = 'quest-proofs' | 'skatetv-clips' | 'user-avatars' | 'spot-photos';
@@ -31,23 +31,13 @@ export async function uploadMedia(
     };
     const contentType = mimeTypes[ext] || 'image/jpeg';
 
-    const base64 = webBlob
-      ? null
-      : await FileSystem.readAsStringAsync(uri, {
-          encoding: 'base64',
-        });
-
-    // Convert base64 to ArrayBuffer
-    const byteCharacters = base64 ? atob(base64) : '';
-    const byteNumbers = new Array(byteCharacters.length);
-    for (let i = 0; i < byteCharacters.length; i++) {
-      byteNumbers[i] = byteCharacters.charCodeAt(i);
-    }
-    const byteArray = new Uint8Array(byteNumbers);
+    // SDK 57: legacy readAsStringAsync throws at runtime; the new File API
+    // returns the picked file's bytes directly (no base64 round-trip).
+    const byteArray = webBlob ? null : await new File(uri).bytes();
 
     const { data: _data, error } = await supabase.storage
       .from(bucket)
-      .upload(filename, webBlob ?? byteArray, {
+      .upload(filename, webBlob ?? byteArray!, {
         contentType: webBlob?.type || contentType,
         upsert: false,
       });
