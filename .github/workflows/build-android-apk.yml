@@ -8,6 +8,22 @@ on:
     paths:
       - '.github/workflows/build-android-apk.yml'
       - '.android-trigger/release'
+      - 'screens/MapScreen.native.tsx'
+      - 'screens/AddSpotScreen.native.tsx'
+      - 'lib/mapboxSetup.native.ts'
+      - 'app/_layout.tsx'
+      - 'app/auth/callback.tsx'
+      - 'components/auth/NativeAuthCallback.tsx'
+      - 'lib/googleAuth.native.ts'
+      - 'stores/useMutationQueueStore.ts'
+      - 'lib/offlineMutationExecutor.ts'
+      - 'scripts/android-smoke.sh'
+      - 'app.config.js'
+
+concurrency:
+  group: android-local-${{ github.ref }}
+  # Keep long native compilation alive when another source change lands.
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -16,7 +32,7 @@ jobs:
   build:
     name: Build Android APK
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     env:
       EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
       EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
@@ -186,10 +202,10 @@ jobs:
             done
           fi
 
-      - name: Upload development launcher APK
+      - name: Upload installable APK
         uses: actions/upload-artifact@v7
         with:
-          name: skatequest-development-launcher-apk
+          name: skatequest-android-apk
           path: android/app/build/outputs/apk/debug/*.apk
           retention-days: 14
           if-no-files-found: error
@@ -227,17 +243,6 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
-      # This is for device testing only. The release artifact above stays gated
-      # on the expected Play/Expo signing identity.
-      - name: Upload standalone APK for internal testing
-        if: env.HAS_RELEASE_KEYSTORE == 'true' && env.RELEASE_SIGNING_MATCH != 'true'
-        uses: actions/upload-artifact@v7
-        with:
-          name: skatequest-internal-test-apk
-          path: android/app/build/outputs/apk/release/*.apk
-          retention-days: 14
-          if-no-files-found: error
-
       - name: Upload signed release AAB
         if: env.HAS_RELEASE_KEYSTORE == 'true' && env.RELEASE_SIGNING_MATCH == 'true'
         uses: actions/upload-artifact@v7
@@ -246,3 +251,54 @@ jobs:
           path: android/app/build/outputs/bundle/release/*.aab
           retention-days: 14
           if-no-files-found: error
+
+      # A locally signed release APK is standalone and useful for emulator QA
+      # even when its signing identity differs from the existing Play install.
+      # Never publish the mismatched APK as an upgrade or store artifact.
+      - name: Stage locally signed release APK for emulator QA
+        if: env.HAS_RELEASE_KEYSTORE == 'true'
+        shell: bash
+        run: |
+          shopt -s nullglob
+          apks=(android/app/build/outputs/apk/release/*.apk)
+          test "${#apks[@]}" -eq 1
+          if [ "$RELEASE_SIGNING_MATCH" != 'true' ]; then
+            echo '::warning::Emulator QA only: local signing key differs from Play/Expo; this APK cannot update the existing Play installation.'
+          fi
+          cp "${apks[0]}" /tmp/skatequest.apk
+
+      - name: Enable emulator acceleration
+        if: env.HAS_RELEASE_KEYSTORE == 'true'
+        run: |
+          if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm; else echo '::warning::/dev/kvm unavailable'; fi
+
+      - name: Android emulator smoke for locally signed release APK (QA only)
+        if: env.HAS_RELEASE_KEYSTORE == 'true'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          # The Google APIs Pixel image's Nexus Launcher repeatedly ANR'd
+          # and obscured SkateQuest despite a successful signed APK launch.
+          # Use the lighter AOSP image for deterministic startup QA.
+          target: default
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 3072M
+          heap-size: 384M
+          script: bash scripts/android-smoke.sh
+
+      - name: Upload locally signed APK emulator evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: skatequest-local-release-emulator-evidence
+          path: |
+            /tmp/skatequest-logcat.txt
+            /tmp/skatequest-startup.png
+            /tmp/activities.txt
+            /tmp/window-focus.txt
+            /tmp/input-focus.txt
+            /tmp/skatequest-fatal-lines.txt
+            /tmp/skatequest.pid
+          retention-days: 14
+          if-no-files-found: warn
