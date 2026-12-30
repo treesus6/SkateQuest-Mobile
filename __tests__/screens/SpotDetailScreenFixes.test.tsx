@@ -243,3 +243,13 @@ describe('SpotDetail photo verification', () => {
     expect(alertSpy).not.toHaveBeenCalledWith('Photo not saved', expect.any(String));
   });
 });
+
+it('opens personal session tracking from a spot without changing meetup planning', async () => {
+  const navigate = jest.fn();
+  const view = await render(<SpotDetailScreen route={{ params: { spotId: SPOT_ID } }} navigation={{ navigate }} />);
+  await waitFor(() => expect(view.getByText('Saturday ledge session')).toBeTruthy());
+  await fireEvent.press(view.getByText('LOG A SKATE HERE'));
+  expect(navigate).toHaveBeenCalledWith('ActiveSession', { spotId: SPOT_ID, spotName: spot.name });
+  await fireEvent.press(view.getByText('+ PLAN A SESSION HERE'));
+  expect(navigate).toHaveBeenCalledWith('Sessions', { spotId: SPOT_ID, spotName: spot.name, autoCreate: true });
+});
