@@ -2,33 +2,19 @@ import { supabase } from './supabase';
 import { Logger } from './logger';
 import { ServiceError } from './serviceError';
 
-interface UserReport {
+export interface UserReport {
   id: string;
   reporter_id: string;
   reported_user_id: string;
   report_type: 'abuse' | 'harassment' | 'inappropriate_content' | 'fraud' | 'spam' | 'other';
   reason: string;
-  context?: string;
-  context_id?: string;
+  context?: string | null;
+  context_id?: string | null;
   status: 'pending' | 'reviewed' | 'resolved' | 'dismissed';
-  moderator_notes?: string;
-  moderator_id?: string;
-  reviewed_at?: string;
-  created_at: string;
-}
-
-interface ModerationItem {
-  id: string;
-  content_type: 'message' | 'post' | 'profile' | 'comment' | 'review';
-  content_id: string;
-  user_id: string;
-  content_preview?: string;
-  reason_flagged: string;
-  status: 'pending' | 'approved' | 'rejected' | 'flagged';
-  moderator_id?: string;
-  moderator_action?: string;
-  actioned_at?: string;
-  created_at: string;
+  moderator_notes?: string | null;
+  moderator_id?: string | null;
+  reviewed_at?: string | null;
+  created_at: string | null;
 }
 
 interface SuspiciousLocation {
@@ -42,6 +28,16 @@ interface SuspiciousLocation {
   flagged_at?: string;
   is_whitelisted: boolean;
   created_at: string;
+}
+
+const REPORT_FIELDS = 'id,reporter_id,reported_user_id,report_type,reason,context,context_id,status,moderator_notes,moderator_id,reviewed_at,created_at';
+
+async function requireReportAdmin(expectedUserId: string) {
+  const { data, error } = await supabase.auth.getUser();
+  if (error || !data.user || data.user.id !== expectedUserId || data.user.app_metadata?.role !== 'admin') {
+    throw new Error('Moderator access required');
+  }
+  return data.user.id;
 }
 
 export const moderationService = {
@@ -63,8 +59,8 @@ export const moderationService = {
         p_reported_user_id: reportedUserId,
         p_report_type: reportType,
         p_reason: reason,
-        p_context: context,
-        p_context_id: contextId,
+        p_context: context ?? null,
+        p_context_id: contextId ?? null,
       });
 
       if (error) throw error;
@@ -92,11 +88,12 @@ export const moderationService = {
     }
   },
 
-  async getPendingReports(limit: number = 50): Promise<UserReport[]> {
+  async getPendingReports(adminId: string, limit: number = 50): Promise<UserReport[]> {
     try {
+      await requireReportAdmin(adminId);
       const { data, error } = await supabase
         .from('user_reports')
-        .select('*')
+        .select(REPORT_FIELDS)
         .eq('status', 'pending')
         .order('created_at', { ascending: true })
         .limit(limit);
@@ -112,98 +109,29 @@ export const moderationService = {
   async reviewReport(
     reportId: string,
     moderatorId: string,
-    status: string,
-    notes: string
+    status: 'reviewed' | 'dismissed'
   ): Promise<UserReport> {
     try {
+      if (status !== 'reviewed' && status !== 'dismissed') throw new Error('Invalid review status');
+      const verifiedId = await requireReportAdmin(moderatorId);
       const { data, error } = await supabase
         .from('user_reports')
         .update({
           status,
-          moderator_id: moderatorId,
-          moderator_notes: notes,
+          moderator_id: verifiedId,
           reviewed_at: new Date().toISOString(),
         })
         .eq('id', reportId)
-        .select('*')
+        .eq('status', 'pending')
+        .select(REPORT_FIELDS)
         .single();
 
       if (error) throw error;
-      if (!data) throw new Error('Failed to review report');
+      if (!data || data.id !== reportId || data.status !== status || data.moderator_id !== verifiedId || !data.reviewed_at) throw new Error('Review was not confirmed');
       return data;
     } catch (error) {
       Logger.error('moderationService.reviewReport failed', error);
       throw new ServiceError('Failed to review report', 'REVIEW_REPORT_FAILED', error);
-    }
-  },
-
-  // =========================================================================
-  // MODERATION QUEUE
-  // =========================================================================
-
-  async getModerationQueue(limit: number = 50): Promise<ModerationItem[]> {
-    try {
-      const { data, error } = await supabase
-        .from('content_moderation_queue')
-        .select('*')
-        .eq('status', 'pending')
-        .order('created_at', { ascending: true })
-        .limit(limit);
-
-      if (error) throw error;
-      return data || [];
-    } catch (error) {
-      Logger.error('moderationService.getModerationQueue failed', error);
-      throw new ServiceError('Failed to get moderation queue', 'MOD_QUEUE_FAILED', error);
-    }
-  },
-
-  async approveModerationItem(itemId: string, moderatorId: string): Promise<ModerationItem> {
-    try {
-      const { data, error } = await supabase
-        .from('content_moderation_queue')
-        .update({
-          status: 'approved',
-          moderator_id: moderatorId,
-          actioned_at: new Date().toISOString(),
-        })
-        .eq('id', itemId)
-        .select('*')
-        .single();
-
-      if (error) throw error;
-      if (!data) throw new Error('Failed to approve item');
-      return data;
-    } catch (error) {
-      Logger.error('moderationService.approveModerationItem failed', error);
-      throw new ServiceError('Failed to approve moderation item', 'MOD_APPROVE_FAILED', error);
-    }
-  },
-
-  async rejectModerationItem(
-    itemId: string,
-    moderatorId: string,
-    reason: string
-  ): Promise<ModerationItem> {
-    try {
-      const { data, error } = await supabase
-        .from('content_moderation_queue')
-        .update({
-          status: 'rejected',
-          moderator_id: moderatorId,
-          moderator_action: reason,
-          actioned_at: new Date().toISOString(),
-        })
-        .eq('id', itemId)
-        .select('*')
-        .single();
-
-      if (error) throw error;
-      if (!data) throw new Error('Failed to reject item');
-      return data;
-    } catch (error) {
-      Logger.error('moderationService.rejectModerationItem failed', error);
-      throw new ServiceError('Failed to reject moderation item', 'MOD_REJECT_FAILED', error);
     }
   },
 
@@ -283,30 +211,6 @@ export const moderationService = {
           event: '*',
           schema: 'public',
           table: 'user_reports',
-        },
-        onUpdate
-      )
-      .subscribe();
-
-    return {
-      unsubscribe: () => {
-        subscription.unsubscribe();
-      },
-    };
-  },
-
-  subscribeToPendingQueue(
-    onUpdate: (payload: any) => void
-  ): { unsubscribe: () => void } {
-    const subscription = supabase
-      .channel('moderation_queue_pending')
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'content_moderation_queue',
-          filter: 'status=eq.pending',
         },
         onUpdate
       )
