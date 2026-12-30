@@ -1,6 +1,6 @@
 {
   "name": "skatequest",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "main": "expo-router/entry",
   "scripts": {
     "start": "expo start",
@@ -18,7 +18,7 @@
     "prepare": "husky || true",
     "eas-build-post-install": "node scripts/configure-gradle-wrapper.cjs",
     "build:production": "eas build --platform all --profile production",
-    "update:production": "eas update --branch production --message 'prod: release'",
+    "update:production": "eas update --branch production --environment production --private-key-path \"${EXPO_OTA_PRIVATE_KEY_PATH:?Set EXPO_OTA_PRIVATE_KEY_PATH to the OTA private key file}\" --message 'prod: release'",
     "export:web": "expo export --platform web --output-dir dist",
     "export:web:github-pages": "EXPO_PUBLIC_BASE_URL=/SkateQuest-Mobile expo export --platform web --output-dir dist",
     "deploy:web": "eas deploy --environment production --prod"

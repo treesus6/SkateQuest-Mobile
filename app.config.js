@@ -5,7 +5,7 @@ module.exports = {
     owner: 'treesus',
     scheme: 'com.treesus6.skatequest',
     // Native SDK changes require a new appVersion runtime before publishing OTA updates.
-    version: '1.0.2',
+    version: '1.0.3',
     runtimeVersion: {
       policy: 'appVersion',
     },
@@ -27,6 +27,11 @@ module.exports = {
       checkAutomatically: 'ON_LOAD',
       fallbackToCacheTimeout: 0,
       url: 'https://u.expo.dev/09a104b9-9e22-4ae0-9836-2701e366d8e5',
+      codeSigningCertificate: './certs/certificate.pem',
+      codeSigningMetadata: {
+        keyid: 'main',
+        alg: 'rsa-v1_5-sha256',
+      },
     },
 
     ios: {
