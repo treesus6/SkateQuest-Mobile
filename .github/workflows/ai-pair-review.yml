@@ -106,7 +106,7 @@ jobs:
         uses: openai/codex-action@v1
         with:
           openai-api-key: ${{ secrets.OPENAI_API_KEY }}
-          permission-profile: ':read-only'
+          sandbox: read-only
           output-file: .ai-review/codex.md
           prompt: |
             You are the implementation/release lead reviewing PR #${{ github.event.pull_request.number }} in ${{ github.repository }}.
@@ -191,7 +191,7 @@ jobs:
 
           if [[ -n "$comment_id" ]]; then
             gh api --method PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${comment_id}" \
-              --raw-field body="$(cat .ai-review/comment.md)" >/dev/null
+              --field body=@.ai-review/comment.md >/dev/null
             echo "Updated AI handoff comment ${comment_id}."
           else
             gh pr comment "$PR_NUMBER" --body-file .ai-review/comment.md
