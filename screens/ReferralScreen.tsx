@@ -64,8 +64,12 @@ export default function ReferralScreen() {
   };
 
   const handleCopyCode = async (code: string) => {
-    await Clipboard.setStringAsync(code);
-    Alert.alert('Copied!', `Code "${code}" copied to clipboard`);
+    try {
+      await Clipboard.setStringAsync(code);
+      Alert.alert('Copied!', `Code "${code}" copied to clipboard`);
+    } catch {
+      Alert.alert('Could not copy', `Copy the code manually: ${code}`);
+    }
   };
 
   if (loading) {
