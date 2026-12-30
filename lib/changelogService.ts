@@ -21,12 +21,12 @@ export interface Changelog {
 }
 
 const canonicalFields = 'id,version,title,body,published_at';
-const structuredFields = `${canonicalFields},description,release_notes,features,bug_fixes,known_issues,release_date,is_critical,platform,created_at`;
+const structuredFields = `${canonicalFields},description,release_notes,features,bug_fixes,known_issues,release_date,is_critical,platform,created_at` as const;
 
 // The Dec 30 additive migration restores structured notes. Older environments
 // may still have only the canonical columns. Retry only an undefined column;
 // do not disguise permission, transport or missing-table failures as empty data.
-async function readCompatible<T>(run: (fields: string) => PromiseLike<{ data: T | null; error: { code?: string } | null }>) {
+async function readCompatible<T>(run: (fields: typeof canonicalFields | typeof structuredFields) => PromiseLike<{ data: T | null; error: { code?: string } | null }>) {
   const result = await run(structuredFields);
   return result.error?.code === '42703' ? await run(canonicalFields) : result;
 }
