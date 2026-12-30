@@ -85,6 +85,12 @@ const newReview=ok(await table(moderator).update({status:'reviewed',moderator_id
 assert.deepEqual(newReview,{id:subjectOwn.id,status:'reviewed'});
 assert.equal(ok(await table(await login(b)).select('status').eq('id',subjectOwn.id).single()).status,'reviewed');
 // RPC still deduplicates a valid pending report under the narrower SELECT.
-const newId=ok(await rpc(fresh,{p_reported_user_id:m.id}));assert.equal(ok(await rpc(reporter,{p_reported_user_id:m.id})),newId);
+const newId=ok(await rpc(fresh,{p_reported_user_id:m.id}));
+// The original reporter client was signed out above. Retry from a separately
+// authenticated client, and explicitly assert the identity before deduping.
+const retryReporter=await login(a);
+assert.equal(ok(await retryReporter.auth.getUser()).user.id,a.id);
+assert.equal(ok(await rpc(retryReporter,{p_reported_user_id:m.id})),newId);
+console.log('PASS authenticated RPC dedupe after privacy policy change');
 console.log('PASS review-only subject privacy alternative: incoming confidential rows denied, own outgoing legacy list and moderator review preserved, history unchanged, anonymous/forged denied; incoming report visibility intentionally changes and requires approval');
 console.log('PASS actual disposable Supabase Auth/PostgREST moderation policy proof');
