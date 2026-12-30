@@ -5,6 +5,7 @@ import { Play, Square, Plus, Music, Zap, MapPin, Clock, Flame, Trophy, Pause, Ra
 import { useNavigation, useRoute, RouteProp } from '../lib/useNavigation';
 import { NativeStackNavigationProp } from '../lib/useNavigation';
 import { useAuthStore } from '../stores/useAuthStore';
+import { getCalendars } from 'expo-localization';
 import { supabase } from '../lib/supabase';
 import { activitySessionsService, ActiveSessionSummary } from '../lib/activitySessionsService';
 import { SessionTimer, estimateCalories } from '../lib/healthService';
@@ -28,7 +29,7 @@ function formatTime(seconds: number): string {
 
 type RouteParams = { ActiveSession: { spotId?: string; spotName?: string } };
 type StartSessionResult = { session_id?: string; started_at?: string; resumed?: boolean; spot_name?: string | null; paused_total_seconds?: number; paused_at?: string | null; trick_count?: number };
-type FinishSessionResult = { session_id?: string; duration_minutes?: number; xp_awarded?: number; trick_count?: number; already_completed?: boolean };
+type FinishSessionResult = { session_id?: string; duration_minutes?: number; xp_awarded?: number; trick_count?: number; already_completed?: boolean; new_achievements?: { name?: string }[] };
 
 export default function ActiveSessionScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
@@ -166,7 +167,17 @@ export default function ActiveSessionScreen() {
     if (!user?.id || starting) return;
     setStarting(true);
     try {
-      const { data, error } = await supabase.rpc('start_skate_activity_session', { p_spot_id: spotId || null, p_spot_name: spotName });
+      // Capture local time at START. If the calendar has no zone, do not guess.
+      let timeZone: string | null = null;
+      try { timeZone = getCalendars()[0]?.timeZone ?? null; } catch { /* unknown timezone */ }
+      let { data, error } = await supabase.rpc('start_skate_activity_session_with_timezone', {
+        p_spot_id: spotId || null, p_spot_name: spotName, p_timezone: timeZone,
+      });
+      if (error?.code === 'PGRST202') {
+        // Only fallback for an older deploy that lacks the additive RPC.
+        // Other failures must surface, not silently create another session.
+        ({ data, error } = await supabase.rpc('start_skate_activity_session', { p_spot_id: spotId || null, p_spot_name: spotName }));
+      }
       if (error) throw error;
       const result = (data ?? {}) as StartSessionResult;
       if (!result.session_id) throw new Error('The server did not create a session.');
@@ -299,7 +310,11 @@ export default function ActiveSessionScreen() {
       // session. There is no client feed write here: the old second client
       // feed write duplicated every finished session in the feed.
       setShowEndModal(false);
-      Alert.alert('Session complete', `${durationMinutes} min · ${finalTrickCount} tricks · +${xpAwarded} XP`, [{ text: 'Done', onPress: () => navigation.goBack() }]);
+      const unlockedNames = Array.isArray(result.new_achievements)
+        ? result.new_achievements.flatMap(award => typeof award?.name === 'string' ? [award.name] : [])
+        : [];
+      const unlockText = unlockedNames.length ? '\nUnlocked: ' + unlockedNames.join(', ') : '';
+      Alert.alert(result.already_completed ? 'Session already saved' : 'Session complete', `${durationMinutes} min · ${finalTrickCount} tricks · +${xpAwarded} session XP${unlockText}`, [{ text: 'Done', onPress: () => navigation.goBack() }]);
     } catch (error: any) {
       setTrickWritesBlocked(false);
       Alert.alert('Error', error?.message || 'Could not save the verified session.');

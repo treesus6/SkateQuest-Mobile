@@ -26,9 +26,9 @@ describe('database migration contract', () => {
     expect(new Set(versions).size).toBe(versions.length);
   });
 
-  // These five migrations were recorded under Management API timestamps.
+  // These six migrations were recorded under Management API timestamps.
   // Preserve their exact applied bytes and IDs rather than replaying them.
-  it('preserves the five verified Dec 30 applied migration identities', () => {
+  it('preserves the six verified Dec 30 applied migration identities', () => {
     const applied = [
       [
         '20261230074945_security_tighten_legacy_policies.sql',
@@ -50,6 +50,10 @@ describe('database migration contract', () => {
         '20261230093554_challenge_identity_auth_fk.sql',
         '8d7472a9fba05b5887fd08df8867756664c0b91abcd3ad868b5bc3a48afc5593',
       ],
+      [
+        '20261230114247_verified_session_achievement_awards.sql',
+        '2a1eaacc5ce0a815edad9d684cea3a30b30bb03d9a6ab8ac11039b9b90d466d7',
+      ],
     ];
     const supersededNames = [
       '20261229231900_security_tighten_legacy_policies.sql',
@@ -58,6 +62,7 @@ describe('database migration contract', () => {
       '20261230120000_tighten_blocked_users_reported_content_rls.sql',
       '20261230090000_challenge_identity_auth_fk.sql',
       '20261230090100_challenge_identity_auth_fk.sql',
+      '20261225001906_verified_session_achievement_awards.sql',
     ];
     for (const [name, digest] of applied) {
       expect(migrations).toContain(name);
