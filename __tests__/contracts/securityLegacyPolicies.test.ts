@@ -3,7 +3,7 @@ import path from 'node:path';
 
 const root = path.join(__dirname, '..', '..');
 const migration = fs.readFileSync(
-  path.join(root, 'supabase/migrations/20261229231900_security_tighten_legacy_policies.sql'),
+  path.join(root, 'supabase/migrations/20261230074945_security_tighten_legacy_policies.sql'),
   'utf8'
 );
 

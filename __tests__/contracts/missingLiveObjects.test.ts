@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-const sql = fs.readFileSync(path.join(__dirname,'../../supabase/migrations/20261230010000_create_missing_moderation_seasonal_crew_objects.sql'),'utf8');
+const sql = fs.readFileSync(path.join(__dirname,'../../supabase/migrations/20261230083310_create_missing_moderation_seasonal_crew_objects.sql'),'utf8');
 describe('missing live objects migration', () => {
   it('adds profiles.role with self-escalation guard', () => {
     expect(sql).toContain("add column if not exists role");

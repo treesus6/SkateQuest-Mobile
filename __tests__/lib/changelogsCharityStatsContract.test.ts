@@ -5,7 +5,7 @@ const root = path.join(__dirname, '..', '..');
 const migration = fs.readFileSync(
   path.join(
     root,
-    'supabase/migrations/20261230090000_repair_changelogs_and_charity_stats.sql'
+    'supabase/migrations/20261230083536_repair_changelogs_and_charity_stats.sql'
   ),
   'utf8'
 );
