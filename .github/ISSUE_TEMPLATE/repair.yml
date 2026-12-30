@@ -1,0 +1,23 @@
+name: Application error or regression
+description: Report a reproducible SkateQuest problem for supervised repair
+title: '[repair] '
+body:
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: Redacted error, Sentry issue link, build version and platform. Never paste tokens, email addresses, or user IDs.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction and expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: verification
+    attributes:
+      label: Acceptance criteria and test evidence
+    validations:
+      required: true
