@@ -1,0 +1,20 @@
+name: OTA update (preview, manual)
+
+# Manual only: publishes an EAS Update to the preview channel.
+# Free tier includes 60 Workflow minutes/month; this never runs on push.
+on:
+  workflow_dispatch:
+    inputs:
+      message:
+        description: Update message
+        required: true
+        type: string
+
+jobs:
+  publish_preview_update:
+    name: Publish preview OTA update
+    type: update
+    environment: preview
+    params:
+      channel: preview
+      message: ${{ inputs.message }}

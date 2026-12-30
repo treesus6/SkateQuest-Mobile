@@ -16,7 +16,7 @@ import { useAuthStore } from '../stores/useAuthStore';
 import { useRoute } from '../lib/useNavigation';
 import { supabase } from '../lib/supabase';
 import { getCurrentLocation } from '../lib/currentLocation';
-import { pickVideo, uploadVideo } from '../lib/mediaUpload';
+import { pickVideo, saveMediaToDatabase, uploadVideo } from '../lib/mediaUpload';
 
 const XP_OPTIONS = [25, 50, 100, 150, 200];
 type Tab = 'received' | 'sent';
@@ -158,7 +158,8 @@ export default function CallOutsScreenVerified() {
       const asset = await pickVideo(false);
       if (!asset) return;
       const uploaded = await uploadVideo(asset.uri, `callout-${row.id}`, user.id, asset.duration ?? undefined);
-      const { error } = await supabase.rpc('submit_callout_proof', { p_callout_id: row.id, p_video_url: uploaded.url });
+      const media = await saveMediaToDatabase(user.id, uploaded, { trickName: row.trick_name });
+      const { error } = await supabase.rpc('submit_callout_proof', { p_callout_id: row.id, p_media_id: media.id });
       if (error) throw error;
       await loadRows();
       Alert.alert('Proof submitted', 'The challenger can now watch the clip and verify the landing.');
