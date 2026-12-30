@@ -50,8 +50,8 @@ export default function Modal({
           >
             {title ? (
               <View className="flex-row items-center justify-between px-4 py-3 border-b border-gray-700">
-                <Text className="text-lg font-bold text-gray-100">{title}</Text>
-                <TouchableOpacity onPress={onClose} hitSlop={8}>
+                <Text accessibilityRole="header" className="text-lg font-bold text-gray-100">{title}</Text>
+                <TouchableOpacity onPress={onClose} hitSlop={8} accessibilityRole="button" accessibilityLabel="Close dialog">
                   <X color="#9CA3AF" size={20} />
                 </TouchableOpacity>
               </View>
