@@ -70,7 +70,7 @@ it.each(['resolve', 'reject'] as const)(
     });
     expect(view.getByText('45.63000, -122.66000')).toBeTruthy();
     expect(view.queryByText('GPS timed out')).toBeNull();
-    expect(view.getByLabelText('Use my location')).not.toBeDisabled();
+    expect(view.getByLabelText('Use current location')).not.toBeDisabled();
   }
 );
 

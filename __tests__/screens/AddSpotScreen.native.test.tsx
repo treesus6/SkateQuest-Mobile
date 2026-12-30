@@ -86,7 +86,7 @@ it('keeps and saves the manual tap when the initial GPS request resolves late', 
     expect(view.getByText('45.63000, -122.67000')).toBeTruthy();
     expect(mockSetCamera).not.toHaveBeenCalled();
     await fireEvent.changeText(view.getByPlaceholderText('Downtown ledges'), 'Manual ledge');
-    await fireEvent.press(view.getByText('SAVE REAL SPOT'));
+    await fireEvent.press(view.getByText('PUT IT ON THE MAP'));
     await waitFor(() => expect(alert).toHaveBeenCalledWith(
       'Spot added', expect.any(String), expect.any(Array)
     ));
