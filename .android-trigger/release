@@ -1,2 +1,4 @@
-android-release 2026-10-24 oauth-callback-pkce
-source 352ff3aaa49679fd233575ffaa030ef292c60394
+android-local-preview 2026-11-17
+reason: build APK with all four fix PRs merged (#427, #428, #434, #435)
+source: ea878e5c4a2aa3e5615979cf962bdabcf4c45a96
+no Google Play upload or store submission

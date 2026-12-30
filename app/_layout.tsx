@@ -6,6 +6,7 @@ import * as SplashScreen from 'expo-splash-screen';
 import * as SystemUI from 'expo-system-ui';
 import * as Sentry from '@sentry/react-native';
 import Constants from 'expo-constants';
+import { ObserveRoot, useObserve } from 'expo-observe';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
@@ -22,11 +23,10 @@ import { shouldDropSentryEvent } from '../lib/sentryEventFilter';
 import { validateEnvironment } from '../lib/envValidation';
 import { Logger } from '../lib/logger';
 import { analytics } from '../lib/analytics';
-import { useMutationQueueStore, OfflineMutation } from '../stores/useMutationQueueStore';
+import { useMutationQueueStore } from '../stores/useMutationQueueStore';
+import { executeOfflineMutation } from '../lib/offlineMutationExecutor';
 import { startBackgroundSync, stopBackgroundSync } from '../lib/backgroundSync';
-import { checkForOTAUpdate } from '../lib/otaUpdates';
 import { initializeMapbox } from '../lib/mapboxSetup';
-import { supabase } from '../lib/supabase';
 import {
   buildAuthReturnPath,
   getAuthReturnPath,
@@ -65,6 +65,7 @@ SplashScreen.preventAutoHideAsync().catch(() => {});
 initializeMapbox();
 
 function AuthGuard() {
+  const { markInteractive } = useObserve();
   const { user, loading } = useAuthStore();
   const router = useRouter();
   const segments = useSegments();
@@ -80,7 +81,11 @@ function AuthGuard() {
     const authScreen = routeSegments[1];
     const isPasswordRecovery = inAuthGroup && authScreen === 'reset-password';
 
-    if (!user && !inAuthGroup && !(routeSegments[0] === 'auth' && routeSegments[1] === 'callback')) {
+    if (
+      !user &&
+      !inAuthGroup &&
+      !(routeSegments[0] === 'auth' && routeSegments[1] === 'callback')
+    ) {
       rememberAuthReturnPath(requestedPath);
       router.replace('/login');
     } else if (user && inAuthGroup && !isPasswordRecovery) {
@@ -90,9 +95,11 @@ function AuthGuard() {
 
   useEffect(() => {
     if (!loading) {
-      SplashScreen.hideAsync().catch(() => {});
+      SplashScreen.hideAsync()
+        .then(() => markInteractive())
+        .catch(() => {});
     }
-  }, [loading]);
+  }, [loading, markInteractive]);
 
   if (loading) {
     return (
@@ -119,22 +126,12 @@ function RootLayout() {
         }
 
         await useMutationQueueStore.getState().rehydrate();
-        const mutationExecutor = async (mutation: OfflineMutation) => {
-          if (mutation.table !== 'session_attendees') return;
-          const { session_id } = mutation.payload;
-          const { data, error } = await supabase.rpc('set_session_rsvp', {
-            p_session_id: session_id,
-            p_attending: mutation.type === 'create',
-          });
-          if (error) throw error;
-          const result = data as { error?: string } | null;
-          if (result?.error) throw new Error(result.error);
-        };
-        startBackgroundSync([], mutationExecutor);
+        startBackgroundSync([], executeOfflineMutation);
 
-        if (Platform.OS !== 'web') {
-          checkForOTAUpdate({ silent: true });
-        }
+        // No manual OTA check here: app.config.js sets
+        // `updates.checkAutomatically` to 'ON_LOAD', so Expo already
+        // checks for updates when the app launches. A manual check would
+        // run the same check twice.
 
         Logger.info('SkateQuest initialized');
         Sentry.addBreadcrumb({
@@ -180,4 +177,4 @@ function RootLayout() {
   );
 }
 
-export default Sentry.wrap(RootLayout);
+export default Sentry.wrap(ObserveRoot.wrap(RootLayout));

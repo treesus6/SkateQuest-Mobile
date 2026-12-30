@@ -10,6 +10,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import type { AlertButton } from 'react-native';
 import {
   BarChart3,
   BookOpen,
@@ -25,6 +26,7 @@ import { useNavigation } from '../lib/useNavigation';
 import { useAuthStore } from '../stores/useAuthStore';
 import { useSupabaseQuery } from '../hooks/useSupabaseQuery';
 import { userTricksService } from '../lib/userTricksService';
+import type { LandedXpClaim } from '../lib/userTricksService';
 import { feedService } from '../lib/feedService';
 
 const INK = '#07080B';
@@ -63,11 +65,86 @@ const STATUS = {
   consistent: { label: 'CONSISTENT', color: ACID, Icon: Star },
 } as const;
 
+// Feed copy for a landed trick, worded from the actual XP claim result —
+// never a promise the server did not make.
+function landedFeedDescription(xpClaim: LandedXpClaim | undefined): string {
+  if (xpClaim?.ok && xpClaim.awarded) {
+    return 'Landed trick log — +25 XP awarded by the server.';
+  }
+  if (xpClaim?.ok && xpClaim.alreadyClaimed) {
+    return 'Landed trick log — +25 XP already awarded for this trick.';
+  }
+  return 'Landed trick log.';
+}
+
+// Re-attempt the server XP claim for a trick whose first claim failed.
+// The server ledger dedupes per trick, so a retry can never pay twice.
+async function retryLandedXp(
+  trickId: string,
+  trickName: string,
+  statusLabel: string
+): Promise<void> {
+  const claim = await userTricksService.awardLandedXp(trickId);
+  if (claim.ok && claim.awarded) {
+    Alert.alert('XP awarded', `${trickName} earned +25 XP.`);
+  } else if (claim.ok && claim.alreadyClaimed) {
+    Alert.alert('Already awarded', `${trickName} already earned its +25 XP.`);
+  } else {
+    Alert.alert(
+      'XP award failed',
+      `The +25 XP for ${trickName} could not be awarded. Check your connection and try again.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Retry',
+          onPress: () => void retryLandedXp(trickId, trickName, statusLabel),
+        },
+      ]
+    );
+  }
+}
+
+// Confirm a landed-trick save with the real XP outcome: +25 XP only when
+// the server actually awarded it, silence about XP when it was already
+// claimed, and a retry offer when the claim failed.
+function showLandedXpResult(
+  trickId: string | undefined,
+  trickName: string,
+  statusLabel: string,
+  xpClaim: LandedXpClaim | undefined
+): void {
+  if (!xpClaim) {
+    Alert.alert('Trick logged', `${trickName} is marked ${statusLabel}.`);
+    return;
+  }
+  if (xpClaim.ok && xpClaim.awarded) {
+    Alert.alert('Trick logged', `${trickName} is marked ${statusLabel}. +25 XP awarded.`);
+    return;
+  }
+  if (xpClaim.ok && xpClaim.alreadyClaimed) {
+    Alert.alert('Trick logged', `${trickName} is marked ${statusLabel}.`);
+    return;
+  }
+  const buttons: AlertButton[] = [{ text: 'Later', style: 'cancel' }];
+  if (trickId) {
+    buttons.push({
+      text: 'Retry XP',
+      onPress: () => void retryLandedXp(trickId, trickName, statusLabel),
+    });
+  }
+  Alert.alert(
+    'Trick logged — XP not awarded',
+    `${trickName} is marked ${statusLabel}, but the +25 XP could not be awarded.`,
+    buttons
+  );
+}
+
 export default function TrickTrackerScreenVerified() {
   const navigation = useNavigation<any>();
   const { user } = useAuthStore();
   const [showAdd, setShowAdd] = useState(false);
   const [name, setName] = useState('');
+  const [newStatus, setNewStatus] = useState<'trying' | 'landed' | 'consistent'>('trying');
 
   const { data: tricks, refetch } = useSupabaseQuery<any[]>(
     () => userTricksService.getAll(user?.id || ''),
@@ -98,16 +175,34 @@ export default function TrickTrackerScreenVerified() {
 
   const addTrick = async () => {
     if (!user || !name.trim()) return;
+    const trickName = name.trim();
     try {
-      const { error } = await userTricksService.create({
+      const created = await userTricksService.create({
         user_id: user.id,
-        trick_name: name.trim(),
-        status: 'trying',
+        trick_name: trickName,
+        status: newStatus,
       });
-      if (error) throw error;
+      if (created.error) throw created.error;
+      const xpClaim = (created as { xpClaim?: LandedXpClaim }).xpClaim;
+      if (newStatus === 'landed' || newStatus === 'consistent') {
+        await feedService
+          .create({
+            user_id: user.id,
+            activity_type: 'trick_landed',
+            title: `Logged ${trickName} as landed`,
+            description: landedFeedDescription(xpClaim),
+            xp_earned: 0,
+          })
+          .catch(() => undefined);
+      }
+      const createdId = (created.data as { id?: string } | null)?.id;
       setName('');
+      setNewStatus('trying');
       setShowAdd(false);
       refetch();
+      if (newStatus === 'landed' || newStatus === 'consistent') {
+        showLandedXpResult(createdId, trickName, newStatus, xpClaim);
+      }
     } catch (error: any) {
       Alert.alert('Could not add trick', error?.message || 'Please try again.');
     }
@@ -119,23 +214,24 @@ export default function TrickTrackerScreenVerified() {
   ) => {
     if (!user) return;
     try {
-      const { error } = await userTricksService.updateStatus(trick.id, status);
-      if (error) throw error;
-      if (status === 'landed' && trick.status === 'trying') {
+      const updated = await userTricksService.updateStatus(trick.id, status);
+      if (updated.error) throw updated.error;
+      const xpClaim = (updated as { xpClaim?: LandedXpClaim }).xpClaim;
+      const becameLanded = status === 'landed' && trick.status === 'trying';
+      const becameConsistent = status === 'consistent' && trick.status === 'landed';
+      if (becameLanded) {
         await feedService
           .create({
             user_id: user.id,
             activity_type: 'trick_landed',
             title: `Logged ${trick.trick_name} as landed`,
-            description:
-              'Self-reported trick log — no XP awarded until a verified SkateQuest activity earns it.',
+            description: landedFeedDescription(xpClaim),
             xp_earned: 0,
           })
           .catch(() => undefined);
-        Alert.alert(
-          'Trick logged',
-          `${trick.trick_name} is marked landed. XP is only awarded through verified activity.`
-        );
+      }
+      if (becameLanded || becameConsistent) {
+        showLandedXpResult(trick.id, trick.trick_name, status, xpClaim);
       }
       refetch();
     } catch (error: any) {
@@ -399,7 +495,11 @@ export default function TrickTrackerScreenVerified() {
         visible={showAdd}
         transparent
         animationType="slide"
-        onRequestClose={() => setShowAdd(false)}
+        onRequestClose={() => {
+          setShowAdd(false);
+          setName('');
+          setNewStatus('trying');
+        }}
       >
         <View style={s.modalBackdrop}>
           <View style={s.modalCard}>
@@ -423,6 +523,22 @@ export default function TrickTrackerScreenVerified() {
               autoFocus
             />
 
+            <Text style={s.commonLabel}>STATUS</Text>
+            <View style={s.commonWrap}>
+              {(['trying', 'landed', 'consistent'] as const).map(option => (
+                <TouchableOpacity
+                  key={option}
+                  style={[s.commonChip, newStatus === option && s.commonChipActive]}
+                  onPress={() => setNewStatus(option)}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: newStatus === option }}
+                  accessibilityLabel={`Mark as ${STATUS[option].label}`}
+                >
+                  <Text style={s.commonChipText}>{STATUS[option].label}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
             <Text style={s.commonLabel}>COMMON TRICKS</Text>
             <ScrollView style={s.commonScroll} showsVerticalScrollIndicator={false}>
               <View style={s.commonWrap}>
@@ -444,6 +560,7 @@ export default function TrickTrackerScreenVerified() {
                 onPress={() => {
                   setShowAdd(false);
                   setName('');
+                  setNewStatus('trying');
                 }}
               >
                 <Text style={s.cancelButtonText}>CANCEL</Text>

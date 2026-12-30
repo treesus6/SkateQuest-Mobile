@@ -76,6 +76,7 @@ export default function MapScreen() {
       const next: [number, number] = [location.longitude, location.latitude];
       setHasRealCenter(true);
       setCenter(next);
+      mapRef.current?.flyTo({ center: next, zoom: 14 });
       await loadSpots(next);
       return true;
     } catch (locationError) {
@@ -135,9 +136,16 @@ export default function MapScreen() {
       return;
     }
 
-    map.on('load', () => setError(current => (current?.includes('map library') ? null : current)));
+    // Tab/layout transitions can resize the container without a window resize.
+    const resizeObserver =
+      typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => map.resize());
+    resizeObserver?.observe(containerRef.current);
+    map.on('load', () => {
+      map.resize();
+      setError(current => (current?.includes('map library') ? null : current));
+    });
     map.on('error', () =>
-      setError('Map tiles could not be loaded. Check the Mapbox token and network.')
+      setError('Map tiles could not be loaded. Check your connection and reload the map.')
     );
     map.on('moveend', () => {
       if (moveReloadTimerRef.current) clearTimeout(moveReloadTimerRef.current);
@@ -145,7 +153,8 @@ export default function MapScreen() {
         const movedCenter = map.getCenter();
         const next: [number, number] = [movedCenter.lng, movedCenter.lat];
         setHasRealCenter(true);
-        setCenter(next);
+        // Panning already moved the camera. Updating center here feeds back into
+        // flyTo and forces zoom 14 after every gesture (and every moveend).
         void loadSpots(next).catch(queryError => {
           Logger.error('Web map moved-area spots query failed', queryError);
           setError(
@@ -158,17 +167,12 @@ export default function MapScreen() {
     mapRef.current = map;
     return () => {
       if (moveReloadTimerRef.current) clearTimeout(moveReloadTimerRef.current);
+      resizeObserver?.disconnect();
       markersRef.current.forEach(marker => marker.remove());
       map.remove();
       mapRef.current = null;
     };
   }, [token, loadSpots]);
-
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map) return;
-    map.flyTo({ center, zoom: hasRealCenter ? 14 : 2 });
-  }, [center, hasRealCenter]);
 
   useEffect(() => {
     const mapbox = window.mapboxgl;
@@ -396,7 +400,7 @@ export default function MapScreen() {
           );
         })}
 
-        {spots.length === 0 && !loading ? (
+        {spots.length === 0 && !loading && !error ? (
           <View style={s.emptyCard}>
             <Flame color={ORANGE} size={24} />
             <Text style={s.emptyTitle}>NO SAVED SPOTS HERE YET</Text>
