@@ -34,4 +34,3 @@ export async function signInWithGoogle(_returnTo = '/') {
   const exchange = await supabase.auth.exchangeCodeForSession(code);
   return { data: exchange.data, error: exchange.error };
 }
-
