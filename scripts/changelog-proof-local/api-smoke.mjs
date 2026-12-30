@@ -76,7 +76,15 @@ const changelogSql=migration.split(boundary)[0];
 assert(changelogSql.includes('alter table public.changelogs')&&changelogSql.includes('update public.changelogs'));
 psql(changelogSql+"\nnotify pgrst,'reload schema';");
 await awaitProjection('id,release_notes');
-ok(await admin.from('changelogs').update({release_notes:'Extra details',features:['Feature'],bug_fixes:['Fix'],known_issues:['Known'],is_critical:true}).eq('version','QA-2'));
+// Postgres SELECT can see new columns before PostgREST's write schema cache
+// reload finishes. Retry only the specific cache-miss response, with a bound.
+let written;
+for(let i=0;i<30;i++){
+ written=await admin.from('changelogs').update({release_notes:'Extra details',features:['Feature'],bug_fixes:['Fix'],known_issues:['Known'],is_critical:true}).eq('version','QA-2').select('id').single();
+ if(written.error?.code!=='PGRST204')break;
+ await pause();
+}
+assert(ok(written).id);
 requests.length=0;
 rows=await s.getMostRecentChangelogs(20);
 assert.deepEqual(rows.map(x=>x.version),['QA-2','QA-1','QA-null']);
