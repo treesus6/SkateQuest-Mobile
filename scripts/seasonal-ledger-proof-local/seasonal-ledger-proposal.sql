@@ -31,6 +31,25 @@ begin
     if v_awarded <> v_xp then
       raise exception 'Seasonal reward ledger does not match the claim';
     end if;
+    -- The shared helper selects pending ledger entries by amount, not reward key.
+    -- Fail the transaction unless every exact seasonal chunk was actually applied.
+    -- Never silently consume an unrelated pending reward.
+    if exists (
+      select 1
+      from generate_series(1, (v_xp - 1) / 500 + 1) as chunk(n)
+      where not exists (
+        select 1
+        from public.xp_reward_ledger l
+        where l.user_id = v_user
+          and l.reward_key = 'seasonal:'||p_event_id::text||':'||current_date::text||
+            case when v_xp > 500 then ':'||chunk.n::text else '' end
+          and l.source = 'seasonal_reward'
+          and l.xp_amount = least(500, v_xp - (chunk.n - 1) * 500)
+          and l.applied_at is not null
+      )
+    ) then
+      raise exception 'Seasonal reward ledger does not match the claim';
+    end if;
   end if;
   return jsonb_build_object('claimed',true,'day_number',v_day,'xp_awarded',v_xp);
 end;

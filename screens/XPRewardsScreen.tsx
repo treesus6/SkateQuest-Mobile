@@ -105,7 +105,9 @@ function CodeModal({
             <TouchableOpacity
               style={[s.copyButton, copied && s.copyButtonDone]}
               onPress={() =>
-                void Clipboard.setStringAsync(redemption.code).then(() => setCopied(true))
+                void Clipboard.setStringAsync(redemption.code)
+                    .then(() => setCopied(true))
+                    .catch(() => Alert.alert('Could not copy', `Copy the code manually: ${redemption.code}`))
               }
             >
               {copied ? (

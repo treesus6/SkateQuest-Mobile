@@ -504,6 +504,17 @@ const SpotDetailContent = memo(({ spotId, navigation }: any) => {
           </TouchableOpacity>
         </View>
 
+        {user ? (
+          <TouchableOpacity
+            accessibilityRole="button"
+            className="mt-4 bg-[#D2673D] rounded-xl py-3.5 items-center"
+            onPress={() => navigation.navigate('ActiveSession', { spotId, spotName: spot.name })}
+          >
+            <Text className="text-white text-xs font-black">LOG A SKATE HERE</Text>
+            <Text className="text-white text-[11px] mt-1">Start a timer to track your skate and earn achievements.</Text>
+          </TouchableOpacity>
+        ) : null}
+
         <View className="flex-row gap-2 mt-4">
           <SpotMetric label="POTENTIAL" value={spot.potential_rating} color="#D9F34A" />
           <SpotMetric label="HOW HARD" value={spot.difficulty_rating} color="#72A9FF" />

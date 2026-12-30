@@ -67,4 +67,37 @@ const restored=ok(await claims(fresh));assert.equal(restored.length,4);assert.eq
 assert.equal(ok(await fresh.from('profiles').select('xp').eq('id',a.id).single()).xp,650);
 assert.equal(ok(await fresh.from('xp_reward_ledger').select('id')).length,4);
 console.log('PASS conflicting historical ledger rolls back new claim; fresh login shows own claims and XP');
+// A later-dated unrelated pending credit can be selected by the shared amount-only
+// increment helper. Reproduce with the exact prior proposal, then require rollback
+// under the hardened proposal, without altering the helper or production data.
+const [priorActor, hardenedActor] = await Promise.all([account(), account()]);
+const [priorUser, hardenedUser] = await Promise.all([login(priorActor), login(hardenedActor)]);
+const competing = await event('competing pending reward', 24);
+const competingKey = 'fixture:unrelated-pending';
+const seedPending = async (actor) => ok(await service.from('xp_reward_ledger').insert({
+  user_id: actor.id, reward_key: competingKey, source: 'fixture',
+  xp_amount: 500, created_at: new Date(Date.now() + day).toISOString()
+}));
+const readLedger = async (actor) => ok(await service.from('xp_reward_ledger')
+  .select('reward_key,xp_amount,applied_at').eq('user_id',actor.id));
+const apply = (file) => execFileSync('psql',[DB_URL,'-X','--set=ON_ERROR_STOP=1','-f',fileURLToPath(new URL(file,import.meta.url))],{stdio:'inherit'});
+await seedPending(priorActor);
+apply('./prior-proposal-reproduction.sql');
+assert.deepEqual(ok(await claim(priorUser,competing)),{claimed:true,day_number:1,xp_awarded:600});
+const wrong = await readLedger(priorActor);
+assert.equal(await xp(priorActor.id),600);
+assert.equal(ok(await claims(priorUser)).length,1);
+assert.ok(wrong.find(r=>r.reward_key===competingKey)?.applied_at);
+assert.equal(wrong.find(r=>r.reward_key.startsWith('seasonal:')&&r.xp_amount===500)?.applied_at,null);
+console.log('REPRODUCED prior proposal: 600 XP claim reports success but consumes unrelated pending 500 XP and leaves exact seasonal 500 XP unapplied');
+
+apply('./seasonal-ledger-proposal.sql');
+await seedPending(hardenedActor);
+const rejected = await claim(hardenedUser,competing);
+assert.equal(rejected.error?.code,'P0001');
+assert.match(rejected.error.message,/Seasonal reward ledger does not match the claim/);
+assert.equal(await xp(hardenedActor.id),0);
+assert.deepEqual(ok(await claims(hardenedUser)),[]);
+assert.deepEqual(await readLedger(hardenedActor),[{reward_key:competingKey,xp_amount:500,applied_at:null}]);
+console.log('PASS hardened proposal: unrelated pending credit, new claim, XP and seasonal ledger all preserved by rollback');
 console.log('PASS actual disposable Supabase seasonal reward proof');
