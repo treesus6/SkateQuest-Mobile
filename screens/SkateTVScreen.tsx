@@ -1,1 +1,1 @@
-export { default } from './SkateTVSceneScreen';
+export { default } from './SkateTVVerifiedScreen';
