@@ -1,6 +1,7 @@
 name: Verify Preview Mapbox Access
 on:
   push:
+    branches: [main]
     paths:
       - '.github/workflows/mapbox-token-health.yml'
       - 'scripts/mapbox-token-health.cjs'

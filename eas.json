@@ -34,6 +34,12 @@
         "serviceAccountKeyPath": "./google-service-account.json",
         "track": "alpha"
       }
+    },
+    "alpha": {
+      "android": {
+        "serviceAccountKeyPath": "./google-service-account.json",
+        "track": "alpha"
+      }
     }
   }
 }
