@@ -43,13 +43,6 @@ const ALLOWED_ASYMMETRY: Record<
       'Pure hostname helper only meaningful on web; imported directly from ' +
       'PwaInstallGuide.web by __tests__/components/PwaInstallGuide.web.test.ts.',
   },
-  'lib/googleAuth': {
-    nativeOnly: ['exchangeGoogleAuthCallback'],
-    reason:
-      'Native OAuth deep-link callback exchange; web completes OAuth via URL ' +
-      'session detection instead. NOTE: currently has no caller anywhere — ' +
-      'dead code or a missing wiring step (see report).',
-  },
   'lib/mediaUpload': {
     webOnly: ['WebMediaAsset'],
     reason: 'Web-only asset type returned by the web picker implementation.',

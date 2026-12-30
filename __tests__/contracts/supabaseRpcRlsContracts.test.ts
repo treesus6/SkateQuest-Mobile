@@ -368,6 +368,8 @@ describe('views and storage policies', () => {
     const legacyViews: Record<string, string> = {
       city_war_stats: 'legacy aggregate counts only; add security_invoker and delete this entry',
       crew_leaderboard: 'legacy aggregate counts only; add security_invoker and delete this entry',
+      charity_stats:
+        'single-row aggregate over profiles/xp_donations, authenticated-only grant; owner-rights so totals include private profiles (502)',
     };
     const lastViewDef = new Map<string, { file: string; invoker: boolean }>();
     for (const { name: file, sql } of migrations) {

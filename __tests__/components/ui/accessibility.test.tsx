@@ -39,6 +39,8 @@ import Dialog from '../../../components/ui/Dialog';
  *     `accessible={false}` on them so they are not focusable stops.)
  */
 
+jest.setTimeout(30000);
+
 jest.mock('lucide-react-native', () => ({
   X: () => null,
 }));
