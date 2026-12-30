@@ -8,7 +8,8 @@
       "developmentClient": true,
       "distribution": "internal",
       "channel": "development",
-      "node": "22.22.1"
+      "node": "22.22.1",
+      "environment": "development"
     },
     "preview": {
       "distribution": "internal",
@@ -16,7 +17,8 @@
       "node": "22.22.1",
       "android": {
         "buildType": "apk"
-      }
+      },
+      "environment": "preview"
     },
     "production": {
       "distribution": "store",
@@ -25,7 +27,8 @@
       "autoIncrement": true,
       "android": {
         "buildType": "app-bundle"
-      }
+      },
+      "environment": "production"
     }
   },
   "submit": {
