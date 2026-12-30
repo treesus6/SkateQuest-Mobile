@@ -1,3 +1,11 @@
+-- Reconstructed from the live Supabase migration history.
+-- Remote version 20261121155043 (name: complete_clip_spotlight_review) was applied to production via the
+-- Management API, so no local file existed for it and the Supabase
+-- branching check failed ('Remote migration versions not found in
+-- local migrations directory'). The SQL below is the exact recorded
+-- statement from supabase_migrations.schema_migrations. Do not edit
+-- the body: it must stay identical to what is live.
+
 -- Real community review for spotlight/first-land clips; no synthetic submissions or votes.
 begin;
 alter table public.skatetv_clips add column milestone text check(milestone is null or milestone='first_land_friday');

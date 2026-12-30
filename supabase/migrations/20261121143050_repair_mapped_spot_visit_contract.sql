@@ -1,3 +1,11 @@
+-- Reconstructed from the live Supabase migration history.
+-- Remote version 20261121143050 (name: repair_mapped_spot_visit_contract) was applied to production via the
+-- Management API, so no local file existed for it and the Supabase
+-- branching check failed ('Remote migration versions not found in
+-- local migrations directory'). The SQL below is the exact recorded
+-- statement from supabase_migrations.schema_migrations. Do not edit
+-- the body: it must stay identical to what is live.
+
 -- Preserve legacy skatepark visits while recording modern skate_spots visits correctly.
 begin;
 alter table public.park_visits add column if not exists spot_id uuid references public.skate_spots(id);

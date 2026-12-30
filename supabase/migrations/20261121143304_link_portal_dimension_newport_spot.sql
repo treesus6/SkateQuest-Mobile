@@ -1,3 +1,11 @@
+-- Reconstructed from the live Supabase migration history.
+-- Remote version 20261121143304 (name: link_portal_dimension_newport_spot) was applied to production via the
+-- Management API, so no local file existed for it and the Supabase
+-- branching check failed ('Remote migration versions not found in
+-- local migrations directory'). The SQL below is the exact recorded
+-- statement from supabase_migrations.schema_migrations. Do not edit
+-- the body: it must stay identical to what is live.
+
 -- Correct the existing imported Oregon park, rather than creating a duplicate or
 -- matching the unrelated Newport, Rhode Island spot by name.
 -- City park inventory: https://cdd.newportoregon.gov/dept/par/parks.asp (Sam Moore Parkway).
