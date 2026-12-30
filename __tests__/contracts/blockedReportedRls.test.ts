@@ -5,7 +5,7 @@ const root = path.join(__dirname, '..', '..');
 const migration = fs.readFileSync(
   path.join(
     root,
-    'supabase/migrations/20261230120000_tighten_blocked_users_reported_content_rls.sql'
+    'supabase/migrations/20261230093239_tighten_blocked_users_reported_content_rls.sql'
   ),
   'utf8'
 );
