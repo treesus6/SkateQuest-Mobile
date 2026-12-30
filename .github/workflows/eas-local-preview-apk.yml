@@ -7,6 +7,7 @@ on:
   push:
     branches:
       - main
+      - qa/android-launcher3-signed-smoke-20261230
     paths:
       # Rebuild the actual Android source, not only edits to this workflow.
       - '.github/workflows/eas-local-preview-apk.yml'
