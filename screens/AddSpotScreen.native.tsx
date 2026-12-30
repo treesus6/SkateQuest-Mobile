@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
   ActivityIndicator,
@@ -18,8 +18,9 @@ import { useAuthStore } from '../stores/useAuthStore';
 import { spotsService } from '../lib/spotsService';
 import { deleteFromStorage, pickImage, uploadImage } from '../lib/mediaUpload';
 import { Logger } from '../lib/logger';
-import { getSpotPersistenceError, getSpotSubmissionErrorMessage } from '../lib/spotSubmission';
+import { getSpotPersistenceError, getSpotSubmissionErrorMessage, getSpotSubmissionFailure } from '../lib/spotSubmission';
 import { isMapboxConfigured, mapboxConfigurationError } from '../lib/mapboxSetup';
+import { parseMapCoordinates } from '../lib/geoCoordinates';
 
 const ACCENT = '#D2673D';
 const BG = '#05070B';
@@ -47,14 +48,14 @@ export default function AddSpotScreen() {
   const route = useRoute<any>();
   const user = useAuthStore(state => state.user);
   const cameraRef = useRef<Mapbox.Camera>(null);
-  const routeLat = Number(route.params?.latitude);
-  const routeLng = Number(route.params?.longitude);
-  const hasRoutePoint = Number.isFinite(routeLat) && Number.isFinite(routeLng);
+  const routePoint = parseMapCoordinates(route.params?.latitude, route.params?.longitude);
+  const autoLocateOnMount = useRef(routePoint === null);
+  const selectionGeneration = useRef(0);
 
   const [coordinates, setCoordinates] = useState<[number, number]>(
-    hasRoutePoint ? [routeLng, routeLat] : NEUTRAL_CENTER
+    routePoint ?? NEUTRAL_CENTER
   );
-  const [hasCoordinates, setHasCoordinates] = useState(hasRoutePoint);
+  const [hasCoordinates, setHasCoordinates] = useState(routePoint !== null);
   const [name, setName] = useState('');
   const [difficulty, setDifficulty] = useState<(typeof DIFFICULTIES)[number]>('Beginner');
   const [spotType, setSpotType] = useState<(typeof TYPES)[number]>('park');
@@ -69,12 +70,17 @@ export default function AddSpotScreen() {
   const [submitting, setSubmitting] = useState(false);
   const [locating, setLocating] = useState(false);
   const [locationMessage, setLocationMessage] = useState<string | null>(null);
+  const [mapReady, setMapReady] = useState(false);
+  const [mapError, setMapError] = useState<string | null>(null);
 
-  const locate = async () => {
+  const locate = useCallback(async () => {
+    const generation = ++selectionGeneration.current;
+    const isCurrent = () => selectionGeneration.current === generation;
     setLocating(true);
     setLocationMessage(null);
     try {
       const permission = await Location.requestForegroundPermissionsAsync();
+      if (!isCurrent()) return;
       if (permission.status !== 'granted') {
         setLocationMessage('Location permission is off. Tap the real spot on the map instead.');
         return;
@@ -82,7 +88,12 @@ export default function AddSpotScreen() {
       const location = await Location.getCurrentPositionAsync({
         accuracy: Location.Accuracy.Balanced,
       });
-      const next: [number, number] = [location.coords.longitude, location.coords.latitude];
+      if (!isCurrent()) return;
+      const next = parseMapCoordinates(location.coords.latitude, location.coords.longitude);
+      if (!next) {
+        setLocationMessage('Your device returned invalid GPS coordinates. Move the pin manually or try again.');
+        return;
+      }
       setCoordinates(next);
       setHasCoordinates(true);
       cameraRef.current?.setCamera({
@@ -91,17 +102,21 @@ export default function AddSpotScreen() {
         animationDuration: 700,
       });
     } catch (error) {
+      if (!isCurrent()) return;
       setLocationMessage(
         error instanceof Error ? error.message : 'Could not get your current location.'
       );
     } finally {
-      setLocating(false);
+      if (isCurrent()) setLocating(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    if (isMapboxConfigured && !hasRoutePoint) void locate();
-  }, []);
+    if (isMapboxConfigured && autoLocateOnMount.current) void locate();
+    return () => {
+      selectionGeneration.current += 1;
+    };
+  }, [locate]);
 
   if (!isMapboxConfigured) {
     return (
@@ -115,8 +130,12 @@ export default function AddSpotScreen() {
   const handleMapPress = (event: any) => {
     const point = event?.geometry?.coordinates;
     if (!Array.isArray(point) || point.length < 2) return;
-    const next: [number, number] = [Number(point[0]), Number(point[1])];
-    if (!Number.isFinite(next[0]) || !Number.isFinite(next[1])) return;
+    const next = parseMapCoordinates(point[1], point[0]);
+    if (!next) return;
+    // A valid manual pin takes precedence over any outstanding GPS result.
+    selectionGeneration.current += 1;
+    setLocating(false);
+    setLocationMessage(null);
     setCoordinates(next);
     setHasCoordinates(true);
   };
@@ -153,6 +172,13 @@ export default function AddSpotScreen() {
         'Location required',
         'Tap the real spot on the map or use your current location.'
       );
+      return;
+    }
+    // Map rendering is visual-only: a GPS or manually selected valid pin can be saved
+    // even when Mapbox tiles are still loading or failed to render.
+    const validCoordinates = parseMapCoordinates(coordinates[1], coordinates[0]);
+    if (!validCoordinates) {
+      Alert.alert('Invalid location', 'Choose a valid real-world location before saving.');
       return;
     }
     let uploadedPhotoUrl: string | null = null;
@@ -243,7 +269,17 @@ export default function AddSpotScreen() {
           Logger.warn('Orphan spot photo cleanup failed', cleanupError);
         }
       }
-      Alert.alert('Spot not saved', getSpotSubmissionErrorMessage(error));
+      const failure = getSpotSubmissionFailure(createdId, error);
+      Alert.alert(
+        failure.title,
+        failure.message,
+        failure.spotId
+          ? [
+              { text: 'Check spot', onPress: () => navigation.navigate('SpotDetail', { spotId: failure.spotId }) },
+              { text: 'Close', style: 'cancel' },
+            ]
+          : undefined
+      );
     } finally {
       setSubmitting(false);
     }
@@ -266,8 +302,16 @@ export default function AddSpotScreen() {
       <View style={s.mapCard}>
         <Mapbox.MapView
           style={StyleSheet.absoluteFill}
+          surfaceView={false}
           styleURL={Mapbox.StyleURL.Street}
           onPress={handleMapPress}
+          onWillStartLoadingMap={() => setMapReady(false)}
+          onDidFinishRenderingMapFully={() => {
+            setMapReady(true);
+            setMapError(null);
+          }}
+          onDidFailLoadingMap={() => setMapError('Mapbox could not load its map style.')}
+          onMapLoadingError={() => setMapError('Mapbox could not load map tiles. Check your connection and Mapbox token access.')}
         >
           <Mapbox.Camera
             ref={cameraRef}
@@ -292,7 +336,13 @@ export default function AddSpotScreen() {
                 : 'Choose a real location'}
             </Text>
           </View>
-          <Pressable style={s.locateButton} onPress={() => void locate()} disabled={locating}>
+          <Pressable
+            style={s.locateButton}
+            accessibilityRole="button"
+            accessibilityLabel="Use current location"
+            onPress={() => void locate()}
+            disabled={locating}
+          >
             {locating ? (
               <ActivityIndicator color={ACCENT} size="small" />
             ) : (
@@ -302,6 +352,10 @@ export default function AddSpotScreen() {
         </View>
       </View>
       {locationMessage ? <Text style={s.warning}>{locationMessage}</Text> : null}
+      {mapError ? <Text style={s.warning}>{mapError}</Text> : null}
+      {!mapReady && !mapError ? (
+        <Text style={s.warning}>Map is still drawing. You can save once a real location is selected.</Text>
+      ) : null}
 
       <View style={s.formCard}>
         <Label text="Spot name" />

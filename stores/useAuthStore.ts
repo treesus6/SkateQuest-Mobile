@@ -3,13 +3,14 @@ import { Session, User } from '@supabase/supabase-js';
 import * as Sentry from '@sentry/react-native';
 import { analytics, SkateEvents } from '../lib/analytics';
 import { supabase } from '../lib/supabase';
+import { applyPendingReferralCode } from '../lib/pendingReferral';
 
 interface AuthState {
   user: User | null;
   session: Session | null;
   loading: boolean;
   initialize: () => () => void;
-  signUp: (email: string, password: string) => Promise<{ error: any }>;
+  signUp: (email: string, password: string) => Promise<{ error: any; userId: string | null }>;
   signIn: (email: string, password: string) => Promise<{ error: any }>;
   signOut: () => Promise<void>;
   deleteAccount: () => Promise<{ error: any }>;
@@ -44,22 +45,32 @@ export const useAuthStore = create<AuthState>((set) => ({
   loading: true,
 
   initialize: () => {
+    // getSession and onAuthStateChange can finish in either order. A delayed
+    // startup read must never restore an account after SIGNED_OUT or replace
+    // a newer account's session after SIGNED_IN.
+    let disposed = false;
+    let authEventSeen = false;
     const timeout = setTimeout(() => {
-      set({ loading: false });
+      if (!disposed) set({ loading: false });
     }, 10000);
 
     supabase.auth
       .getSession()
       .then(({ data: { session } }) => {
         clearTimeout(timeout);
+        if (disposed || authEventSeen) return;
         set({
           session,
           user: session?.user ?? null,
           loading: false,
         });
+        if (session?.user?.id) {
+          void applyPendingReferralCode(session.user.id);
+        }
       })
       .catch((error) => {
         clearTimeout(timeout);
+        if (disposed || authEventSeen) return;
         console.error('Supabase session error:', error);
         set({ loading: false });
       });
@@ -67,6 +78,9 @@ export const useAuthStore = create<AuthState>((set) => ({
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (disposed) return;
+      authEventSeen = true;
+      clearTimeout(timeout);
       set({
         session,
         user: session?.user ?? null,
@@ -74,6 +88,7 @@ export const useAuthStore = create<AuthState>((set) => ({
       });
 
       if (session?.user) {
+        void applyPendingReferralCode(session.user.id);
         Sentry.setUser({
           id: session.user.id,
           email: session.user.email,
@@ -100,6 +115,7 @@ export const useAuthStore = create<AuthState>((set) => ({
     });
 
     return () => {
+      disposed = true;
       clearTimeout(timeout);
       subscription.unsubscribe();
     };
@@ -107,12 +123,12 @@ export const useAuthStore = create<AuthState>((set) => ({
 
   signUp: async (email: string, password: string) => {
     const emailRedirectTo = signupConfirmationRedirect();
-    const { error } = await supabase.auth.signUp({
+    const { data, error } = await supabase.auth.signUp({
       email,
       password,
       ...(emailRedirectTo ? { options: { emailRedirectTo } } : {}),
     });
-    return { error };
+    return { error, userId: data?.user?.id ?? null };
   },
 
   signIn: async (email: string, password: string) => {

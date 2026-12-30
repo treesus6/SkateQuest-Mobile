@@ -42,12 +42,45 @@ function generateId(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 }
 
-async function persistQueue(queue: OfflineMutation[]): Promise<void> {
-  try {
-    await AsyncStorage.setItem(QUEUE_STORAGE_KEY, JSON.stringify(queue));
-  } catch (err) {
-    Logger.error('Failed to persist mutation queue', err);
-  }
+// AsyncStorage writes can complete out of order. Serialize snapshots so a
+// slower old write cannot overwrite an action enqueued during a sync.
+let storageOperation: Promise<void> = Promise.resolve();
+// Startup hydration must finish before any queue mutation can replace the
+// persisted snapshot. Otherwise a slow getItem can erase a new offline action.
+let hydrationInFlight: Promise<void> | null = null;
+
+async function waitForHydration(): Promise<void> {
+  if (hydrationInFlight) await hydrationInFlight;
+}
+
+function persistQueue(queue: OfflineMutation[]): Promise<void> {
+  const snapshot = JSON.stringify(queue);
+  const write = storageOperation.then(async () => {
+    try {
+      await AsyncStorage.setItem(QUEUE_STORAGE_KEY, snapshot);
+    } catch (err) {
+      Logger.error('Failed to persist mutation queue', err);
+      // The caller must know the offline action is not durable yet.
+      throw err;
+    }
+  });
+  // Recover the serialization tail after a failed write so later snapshots
+  // can still save the complete in-memory queue.
+  storageOperation = write.then(() => undefined, () => undefined);
+  return write;
+}
+
+function removePersistedQueue(): Promise<void> {
+  const removal = storageOperation.then(async () => {
+    try {
+      await AsyncStorage.removeItem(QUEUE_STORAGE_KEY);
+    } catch (err) {
+      Logger.error('Failed to clear mutation queue storage', err);
+      throw err;
+    }
+  });
+  storageOperation = removal.then(() => undefined, () => undefined);
+  return removal;
 }
 
 export const useMutationQueueStore = create<MutationQueueState>((set, get) => ({
@@ -55,6 +88,7 @@ export const useMutationQueueStore = create<MutationQueueState>((set, get) => ({
   isSyncing: false,
 
   enqueue: async (type, table, payload) => {
+    await waitForHydration();
     const mutation: OfflineMutation = {
       id: generateId(),
       type,
@@ -72,12 +106,14 @@ export const useMutationQueueStore = create<MutationQueueState>((set, get) => ({
   },
 
   dequeue: async (id) => {
+    await waitForHydration();
     const updated = get().queue.filter((m) => m.id !== id);
     set({ queue: updated });
     await persistQueue(updated);
   },
 
   processQueue: async (executor) => {
+    await waitForHydration();
     const { queue, isSyncing } = get();
     if (isSyncing || queue.length === 0) return;
 
@@ -87,7 +123,8 @@ export const useMutationQueueStore = create<MutationQueueState>((set, get) => ({
     set({ isSyncing: true });
     Logger.info(`Processing ${queue.length} queued mutation(s)`);
 
-    const failed: OfflineMutation[] = [];
+    const attemptedIds = new Set(queue.map((mutation) => mutation.id));
+    const failedById = new Map<string, OfflineMutation>();
 
     for (const mutation of queue) {
       try {
@@ -97,7 +134,9 @@ export const useMutationQueueStore = create<MutationQueueState>((set, get) => ({
         const errorMsg = err instanceof ServiceError ? err.message : (err?.message ?? 'Unknown error');
         Logger.error('Mutation sync failed', err, { id: mutation.id });
 
-        failed.push({
+        // Never discard a user's offline action merely because it has failed
+        // five times. It must remain available for a later retry or recovery.
+        failedById.set(mutation.id, {
           ...mutation,
           retryCount: mutation.retryCount + 1,
           lastError: errorMsg,
@@ -105,35 +144,50 @@ export const useMutationQueueStore = create<MutationQueueState>((set, get) => ({
       }
     }
 
-    // Keep failed items (up to 5 retries), discard the rest
-    const retriable = failed.filter((m) => m.retryCount < 5);
-    set({ queue: retriable, isSyncing: false });
-    await persistQueue(retriable);
+    // Re-read the live queue: new mutations can be enqueued while an earlier
+    // batch is syncing. Only remove successfully processed IDs from that batch.
+    const pending = get().queue
+      .filter((mutation) => !attemptedIds.has(mutation.id) || failedById.has(mutation.id))
+      .map((mutation) => failedById.get(mutation.id) ?? mutation);
+    set({ queue: pending, isSyncing: false });
+    await persistQueue(pending);
 
-    if (retriable.length > 0) {
-      Logger.warn(`${retriable.length} mutation(s) still pending after sync attempt`);
+    if (failedById.size > 0) {
+      Logger.warn(`${failedById.size} mutation(s) still pending after sync attempt`);
     }
   },
 
   rehydrate: async () => {
-    try {
-      const raw = await AsyncStorage.getItem(QUEUE_STORAGE_KEY);
-      if (raw) {
-        const queue: OfflineMutation[] = JSON.parse(raw);
-        set({ queue });
-        Logger.info(`Rehydrated ${queue.length} queued mutation(s)`);
+    if (hydrationInFlight) {
+      await hydrationInFlight;
+      return;
+    }
+    const hydration = (async () => {
+      try {
+        // Wait for any writes started before hydration. Reads and writes must
+        // not race, or a stale snapshot can replace newer in-memory actions.
+        await storageOperation;
+        const raw = await AsyncStorage.getItem(QUEUE_STORAGE_KEY);
+        if (raw) {
+          const queue: OfflineMutation[] = JSON.parse(raw);
+          set({ queue });
+          Logger.info(`Rehydrated ${queue.length} queued mutation(s)`);
+        }
+      } catch (err) {
+        Logger.error('Failed to rehydrate mutation queue', err);
       }
-    } catch (err) {
-      Logger.error('Failed to rehydrate mutation queue', err);
+    })();
+    hydrationInFlight = hydration;
+    try {
+      await hydration;
+    } finally {
+      if (hydrationInFlight === hydration) hydrationInFlight = null;
     }
   },
 
   clear: async () => {
+    await waitForHydration();
     set({ queue: [] });
-    try {
-      await AsyncStorage.removeItem(QUEUE_STORAGE_KEY);
-    } catch (err) {
-      Logger.error('Failed to clear mutation queue storage', err);
-    }
+    await removePersistedQueue();
   },
 }));

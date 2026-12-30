@@ -1,2 +1,4 @@
-android-release 2026-09-11 final-main fresh build
-source 651c2d5e27df445d249a009d2d6f86e869554858
+android-local-preview 2026-11-17
+reason: build APK with all four fix PRs merged (#427, #428, #434, #435)
+source: ea878e5c4a2aa3e5615979cf962bdabcf4c45a96
+no Google Play upload or store submission
