@@ -36,7 +36,7 @@ jest.mock('@rnmapbox/maps', () => {
       CircleLayer: 'CircleLayer',
       SymbolLayer: 'SymbolLayer',
       UserLocation: 'UserLocation',
-      Callout: 'Callout',
+      Callout: ({ title }: { title: string }) => React.createElement(require('react-native').Text, null, title),
       StyleURL: { Street: 'mapbox://styles/mapbox/streets-v11' },
     },
   };
@@ -206,4 +206,17 @@ it('does not replace focused results if an earlier request completes last', asyn
 
   await act(async () => finishInitialRequest({ data: [], error: null }));
   expect(view.getByLabelText('Open Library Ledges')).toBeTruthy();
+});
+
+
+it('links the Newport logo to Portal Dimension without implying a partnership', async () => {
+  const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined as never);
+  try {
+    const view = await render(<MapScreen />);
+    expect(view.getByText('Portal Dimension · Newport, Oregon')).toBeTruthy();
+    await fireEvent(view.getByLabelText('Portal Dimension'), 'selected');
+    expect(openURL).toHaveBeenCalledWith('https://portaldimension.com');
+  } finally {
+    openURL.mockRestore();
+  }
 });
