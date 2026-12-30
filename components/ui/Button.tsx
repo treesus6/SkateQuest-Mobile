@@ -11,6 +11,8 @@ interface ButtonProps {
   size?: ButtonSize;
   disabled?: boolean;
   className?: string;
+  accessibilityLabel?: string;
+  accessibilityHint?: string;
 }
 
 const variantClasses: Record<ButtonVariant, string> = {
@@ -48,6 +50,8 @@ export default function Button({
   size = 'md',
   disabled = false,
   className = '',
+  accessibilityLabel,
+  accessibilityHint,
 }: ButtonProps) {
   return (
     <TouchableOpacity
@@ -55,6 +59,8 @@ export default function Button({
       disabled={disabled}
       activeOpacity={0.78}
       accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel ?? title}
+      accessibilityHint={accessibilityHint}
       accessibilityState={{ disabled }}
       className={`items-center justify-center ${variantClasses[variant]} ${sizeClasses[size]} ${disabled ? 'opacity-45' : ''} ${className}`}
     >

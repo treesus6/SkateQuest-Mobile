@@ -25,8 +25,30 @@ begin
     return jsonb_build_object('success',false,'error','You cannot use your own referral code');
   end if;
   update public.referrals set claimed=true,referred_id=p_user_id where id=v_referral.id and claimed=false;
-  perform private.award_ledgered_xp(v_referral.referrer_id,'referral:'||v_referral.id::text||':recruiter','referral_recruiter',500);
-  perform private.award_ledgered_xp(p_user_id,'referral:'||v_referral.id::text||':new_user','referral_new_user',250);
+  -- The shared helper selects pending credits by amount, not exact key.
+  -- Require both newly awarded amounts AND the exact applied referral entries.
+  if private.award_ledgered_xp(v_referral.referrer_id,'referral:'||v_referral.id::text||':recruiter','referral_recruiter',500) <> 500 then
+    raise exception 'Referral reward ledger does not match the claim';
+  end if;
+  if not exists (
+       select 1 from public.xp_reward_ledger l
+       where l.user_id=v_referral.referrer_id
+         and l.reward_key='referral:'||v_referral.id::text||':recruiter'
+         and l.source='referral_recruiter' and l.xp_amount=500 and l.applied_at is not null
+     ) then
+    raise exception 'Referral reward ledger does not match the claim';
+  end if;
+  if private.award_ledgered_xp(p_user_id,'referral:'||v_referral.id::text||':new_user','referral_new_user',250) <> 250 then
+    raise exception 'Referral reward ledger does not match the claim';
+  end if;
+  if not exists (
+       select 1 from public.xp_reward_ledger l
+       where l.user_id=p_user_id
+         and l.reward_key='referral:'||v_referral.id::text||':new_user'
+         and l.source='referral_new_user' and l.xp_amount=250 and l.applied_at is not null
+     ) then
+    raise exception 'Referral reward ledger does not match the claim';
+  end if;
   return jsonb_build_object('success',true);
 end;
 $function$;

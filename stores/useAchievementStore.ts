@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { Logger } from '../lib/logger';
-import { achievementsService } from '../lib/achievementsService';
+import { achievementsService, AchievementUnlock } from '../lib/achievementsService';
 
 interface Achievement {
   id: string;
@@ -33,7 +33,7 @@ interface AchievementStoreState {
   initialize: (userId: string) => () => void;
   loadAchievements: () => Promise<void>;
   loadUserAchievements: (userId: string) => Promise<void>;
-  checkAndUnlock: (userId: string) => Promise<Achievement[]>;
+  checkAndUnlock: (userId: string) => Promise<AchievementUnlock[]>;
   unlockAchievement: (userId: string, achievementId: string) => Promise<void>;
   hideUnlockModal: () => void;
   setLoading: (loading: boolean) => void;
@@ -128,9 +128,10 @@ export const useAchievementStore = create<AchievementStoreState>((set, get) => (
       const newUnlocks = await achievementsService.checkAndUnlockAchievements(userId);
       Logger.info('Achievement check completed', { newUnlocksCount: newUnlocks?.length || 0 });
 
-      // If new achievements unlocked, refresh and show first one
-      if (newUnlocks && newUnlocks.length > 0) {
-        await get().loadUserAchievements(userId);
+      // Refresh actual persisted rows even with the legacy count-only response.
+      await get().loadUserAchievements(userId);
+      if (newUnlocks.length > 0) {
+        if (get().achievements.length === 0) await get().loadAchievements();
 
         // Find first new achievement and show modal
         const allAchievements = get().achievements;

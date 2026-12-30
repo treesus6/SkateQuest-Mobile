@@ -9,3 +9,5 @@ export async function getVerifiedCoordinates(): Promise<VerifiedCoordinates> {
     accuracy: location.accuracy,
   };
 }
+
+export type { VerifiedCoordinates } from './verifiedLocation';

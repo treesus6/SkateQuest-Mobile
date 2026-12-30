@@ -61,4 +61,69 @@ const newCode=ok(await create(fresh,a.id,'NEW_CODE'));assert.equal(newCode.claim
 assert.deepEqual(ok(await stats(fresh,a.id)),{total:2,claimed:1});
 assert.equal(ok(await fresh.from('xp_reward_ledger').select('id')).length,1);
 console.log('PASS fresh login persistence, participant readback, owner stats, legacy create/read, own ledger only');
+// Both versions run only against the disposable stack. Reset just the fixture's
+// proposal policies between applications, not the production policy or grants.
+const apply = (file) => {
+  execFileSync('psql',[DB_URL,'-X','--set=ON_ERROR_STOP=1','-c',
+    'drop policy if exists referrals_participants_read on public.referrals; drop policy if exists referrals_create_unclaimed on public.referrals;'],{stdio:'inherit'});
+  execFileSync('psql',[DB_URL,'-X','--set=ON_ERROR_STOP=1','-f',fileURLToPath(new URL(file,import.meta.url))],{stdio:'inherit'});
+};
+const ledgerFor=async(actor)=>ok(await service.from('xp_reward_ledger')
+  .select('reward_key,source,xp_amount,applied_at').eq('user_id',actor.id));
+const makePair=async(code)=>{
+  const [recruiter,newUser]=await Promise.all([account(),account()]);
+  const [recruiterClient,newUserClient]=await Promise.all([login(recruiter),login(newUser)]);
+  const referral=ok(await create(recruiterClient,recruiter.id,code));
+  return {recruiter,newUser,recruiterClient,newUserClient,referral};
+};
+const pendingKey='fixture:unrelated-pending';
+const seedPending=async(pair,amount)=>ok(await service.from('xp_reward_ledger').insert({
+  user_id:pair.newUser.id,reward_key:pendingKey,source:'fixture',xp_amount:amount,
+  created_at:new Date(Date.now()+86400000).toISOString()
+}));
+const claimPair=(p)=>redeem(p.newUserClient,p.referral.code,p.newUser.id);
+const refKey=(p,suffix)=>'referral:'+p.referral.id+':'+suffix;
+const seedConflict=async(p)=>ok(await service.from('xp_reward_ledger').insert({
+  user_id:p.recruiter.id,reward_key:refKey(p,'recruiter'),source:'referral_recruiter',
+  xp_amount:500,applied_at:new Date().toISOString()
+}));
+apply('./prior-proposal-reproduction.sql');
+const red=await makePair('PENDING_RED');
+await seedPending(red,250);
+assert.equal(ok(await claimPair(red)).success,true);
+const wrong=await ledgerFor(red.newUser);
+assert.ok(wrong.find(r=>r.reward_key===pendingKey)?.applied_at);
+assert.equal(wrong.find(r=>r.reward_key===refKey(red,'new_user'))?.applied_at,null);
+assert.equal((await xp(red.newUser.id)).xp,250);
+console.log('REPRODUCED prior proposal: wrong pending credit consumed and exact referral credit remains unapplied');
+const redConflict=await makePair('CONFLICT_RED');
+await seedConflict(redConflict);
+assert.equal(ok(await claimPair(redConflict)).success,true);
+assert.equal((await xp(redConflict.recruiter.id)).xp,0);
+console.log('REPRODUCED prior proposal: existing exact key skips recruiter XP but RPC reports success');
+
+apply('./referral-ledger-proposal.sql');
+const green=await makePair('PENDING_GREEN');
+await seedPending(green,250);
+const result=await claimPair(green);
+assert.equal(result.error?.code,'P0001');
+assert.match(result.error.message,/Referral reward ledger does not match the claim/);
+assert.equal((await xp(green.recruiter.id)).xp,0);
+assert.equal((await xp(green.newUser.id)).xp,0);
+assert.deepEqual(await ledgerFor(green.recruiter),[]);
+assert.deepEqual(await ledgerFor(green.newUser),[{reward_key:pendingKey,source:'fixture',xp_amount:250,applied_at:null}]);
+assert.deepEqual(ok(await green.recruiterClient.from('referrals').select('claimed,referred_id').eq('id',green.referral.id).single()),{claimed:false,referred_id:null});
+console.log('PASS hardened proposal: second reward mismatch rolls back both rewards and claim, preserves unrelated pending credit');
+const greenConflict=await makePair('CONFLICT_GREEN');
+await seedConflict(greenConflict);
+const conflictBefore=await ledgerFor(greenConflict.recruiter);
+const conflictResult=await claimPair(greenConflict);
+assert.equal(conflictResult.error?.code,'P0001');
+assert.match(conflictResult.error.message,/Referral reward ledger does not match the claim/);
+assert.equal((await xp(greenConflict.recruiter.id)).xp,0);
+assert.equal((await xp(greenConflict.newUser.id)).xp,0);
+assert.deepEqual(await ledgerFor(greenConflict.recruiter),conflictBefore);
+assert.deepEqual(await ledgerFor(greenConflict.newUser),[]);
+assert.deepEqual(ok(await greenConflict.recruiterClient.from('referrals').select('claimed,referred_id').eq('id',greenConflict.referral.id).single()),{claimed:false,referred_id:null});
+console.log('PASS hardened proposal: conflicting exact key rolls back both rewards and claim');
 console.log('PASS actual disposable Supabase referral ledger proof');

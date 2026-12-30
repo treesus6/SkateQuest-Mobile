@@ -8,7 +8,7 @@ interface InputProps extends TextInputProps {
 }
 
 const Input = forwardRef<TextInput, InputProps>(
-  ({ label, error, containerClassName = '', className = '', ...props }, ref) => {
+  ({ label, error, containerClassName = '', className = '', accessibilityLabel, ...props }, ref) => {
     return (
       <View className={containerClassName}>
         {label ? <Text className="text-sm font-medium text-gray-300 mb-1">{label}</Text> : null}
@@ -16,6 +16,8 @@ const Input = forwardRef<TextInput, InputProps>(
           ref={ref}
           className={`bg-[#121826] text-gray-100 p-3 rounded-lg ${error ? 'border border-red-500' : ''} ${className}`}
           placeholderTextColor="#6B7280"
+          accessibilityLabel={accessibilityLabel ?? label}
+          aria-invalid={!!error}
           {...props}
         />
         {error ? <Text className="text-red-400 text-xs mt-1">{error}</Text> : null}

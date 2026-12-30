@@ -1,5 +1,10 @@
 # SkateQuest Mobile
 
+[![CI](https://github.com/treesus6/SkateQuest-Mobile/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/treesus6/SkateQuest-Mobile/actions/workflows/ci.yml)
+[![Full Quality Gate](https://github.com/treesus6/SkateQuest-Mobile/actions/workflows/full-quality-gate.yml/badge.svg?branch=main)](https://github.com/treesus6/SkateQuest-Mobile/actions/workflows/full-quality-gate.yml)
+[![CodeQL](https://github.com/treesus6/SkateQuest-Mobile/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/treesus6/SkateQuest-Mobile/actions/workflows/codeql.yml)
+[![Production web](https://img.shields.io/badge/production-skatequest.me-blue)](https://skatequest.me)
+
 SkateQuest is a real-world skateboarding companion app for discovering spots, progressing tricks, completing challenges, playing SKATE, joining crews, sharing clips, and connecting with the skate scene.
 
 The project targets Android and web/PWA today, with iOS support available through Expo once the native release path is included in launch QA.
