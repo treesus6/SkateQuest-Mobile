@@ -4,7 +4,7 @@ name: Report subject privacy alternative (disposable Supabase smoke)
 on:
   push:
     branches: [qa/challenge-actual-local-supabase-20261225]
-    paths: ['.github/workflows/qa-challenge-local-supabase.yml', 'scripts/challenge-proof-local/**']
+    paths: ['.github/workflows/qa-challenge-local-supabase.yml', 'scripts/challenge-proof-local/**', 'scripts/moderation-proof-local/**']
 permissions:
   contents: read
 jobs:
