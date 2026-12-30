@@ -60,20 +60,27 @@ case "$mode" in
     test "$(git hash-object "$CHECKOUT/supabase/migrations/20260531070049_002_create_nearby_spots_function.sql")" = 74393f1a3cc736cc114b3471f9f0f5827b059475
     no_sponsor="select count(*) from information_schema.columns where table_schema='public' and table_name='skate_spots' and column_name in ('sponsor_name','sponsor_url','sponsor_logo_url')"
     no_nearby="select count(*) from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and p.proname='get_nearby_spots'"
-    test "$(psql_local -At -c "$no_sponsor")" = 0
-    test "$(psql_local -At -c "$no_nearby")" = 0
+    test "$(psql_local -At -c "$no_sponsor" </dev/null)" = 0
+    test "$(psql_local -At -c "$no_nearby" </dev/null)" = 0
     for alias in 20260531070045_001_add_sponsor_fields.sql 20260531070049_002_create_nearby_spots_function.sql; do
       echo "ALIAS PROBE $alias"
       psql_local --single-transaction -f - < "$CHECKOUT/supabase/migrations/$alias"
     done
-    test "$(psql_local -At -c "$no_sponsor")" = 0
-    test "$(psql_local -At -c "$no_nearby")" = 0
+    test "$(psql_local -At -c "$no_sponsor" </dev/null)" = 0
+    test "$(psql_local -At -c "$no_nearby" </dev/null)" = 0
     echo 'PASS exact flattened aliases execute no sponsor DDL or nearby RPC creation'
     ;;
   *) echo 'Unknown bootstrap mode'; exit 2;;
 esac
+# Materialize the entire tracked migration list before invoking any docker exec.
+# A psql -c inside a piped read loop can consume the remaining NUL-delimited input.
+mapfile -d '' -t migrations < <(find "$CHECKOUT/supabase/migrations" -maxdepth 1 -type f -name '*.sql' -print0 | LC_ALL=C sort -z)
+tracked_count="$(git -C "$CHECKOUT" ls-files 'supabase/migrations/*.sql' | wc -l | tr -d ' ')"
+test "${#migrations[@]}" = "$tracked_count"
+test "$tracked_count" -gt 2
+printf 'BOOTSTRAP INVENTORY %s tracked migrations\n' "$tracked_count"
 count=0
-while IFS= read -r -d '' migration; do
+for migration in "${migrations[@]}"; do
   name="$(basename "$migration")"
   printf 'BOOTSTRAP APPLY %s\n' "$name"
   if ! psql_local --single-transaction -f - < "$migration"; then
@@ -82,20 +89,20 @@ while IFS= read -r -d '' migration; do
   fi
   count=$((count + 1))
   if [[ "$mode" = historical && "$name" = 001_add_sponsor_fields.sql ]]; then
-    test "$(psql_local -At -c "$no_sponsor")" = 3
+    test "$(psql_local -At -c "$no_sponsor" </dev/null)" = 3
     echo 'PASS original 001 applies all three sponsor columns to historical table'
   fi
   if [[ "$mode" = historical && "$name" = 002_create_nearby_spots_function.sql ]]; then
     # A PL/pgSQL definition can install successfully but fail when its query is planned.
     # Call with an empty table and the exact integer overload; do not add fake columns.
     echo 'HISTORICAL INVOCATION original 002 get_nearby_spots'
-    if ! psql_local -At -c 'select count(*) from public.get_nearby_spots(45.0::double precision,-122.0::double precision,50000::integer)'; then
+    if ! psql_local -At -c 'select count(*) from public.get_nearby_spots(45.0::double precision,-122.0::double precision,50000::integer)' </dev/null; then
       echo 'HISTORICAL INVOCATION FAILED original 002; schema evolution is unresolved'
       exit 1
     fi
   fi
-done < <(find "$CHECKOUT/supabase/migrations" -maxdepth 1 -type f -name '*.sql' -print0 | LC_ALL=C sort -z)
-test "$count" -gt 0
+done
+test "$count" = "$tracked_count"
 printf 'PASS ordered SQL replay: %s migrations on fresh offline Supabase, no seed or remote ledger\n' "$count"
 # Catalog validation only. No synthetic or real account data inserted into this proof.
 psql_local -At -c "select to_regclass('public.profiles'),to_regclass('public.sessions'),to_regclass('public.xp_reward_ledger');"
