@@ -10,7 +10,7 @@ const migration = fs.readFileSync(
 describe('legacy always-true policy tightening migration', () => {
   it('drops the moderation queue FOR ALL true policy and re-creates admin-only access', () => {
     expect(migration).toContain('drop policy if exists "Admins can manage moderation queue"');
-    expect(migration).toContain("role = 'admin'");
+    expect(migration).toContain("role = ''admin''");
     expect(migration).not.toMatch(/create policy[^;]*content_moderation_queue[^;]*using \(true\)/i);
   });
 
