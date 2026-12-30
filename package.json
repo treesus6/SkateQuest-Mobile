@@ -81,7 +81,8 @@
     "sanitize-html": "2.19.0",
     "vexo-analytics": "1.5.8",
     "yup": "^1.7.1",
-    "zustand": "^5.0.11"
+    "zustand": "^5.0.11",
+    "expo-font": "~57.0.4"
   },
   "devDependencies": {
     "@babel/core": "^7.29.7",

@@ -277,6 +277,14 @@ jest.mock('./lib/supabase', () => ({
       maybeSingle: jest.fn().mockResolvedValue({ data: null, error: null }),
     })),
     rpc: jest.fn().mockResolvedValue({ data: null, error: null }),
+    channel: jest.fn(() => {
+      const channel = {
+        on: jest.fn(() => channel),
+        subscribe: jest.fn(() => channel),
+      };
+      return channel;
+    }),
+    removeChannel: jest.fn().mockResolvedValue('ok'),
     storage: {
       from: jest.fn(() => ({
         upload: jest.fn().mockResolvedValue({ data: { path: 'mock-path' }, error: null }),
