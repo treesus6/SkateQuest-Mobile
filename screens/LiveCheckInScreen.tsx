@@ -57,6 +57,14 @@ export default function LiveCheckInScreen() {
   const selectedSpotId = !locating && visibleNearbySpots.some(spot => spot.id === selectedCandidateId)
     ? selectedCandidateId : '';
 
+  // An explicit confirmation belongs to the committed route, selection and
+  // account that initiated it, not a later screen/account while GPS is pending.
+  const confirmationEpoch = React.useRef(0);
+  React.useLayoutEffect(() => {
+    confirmationEpoch.current++;
+    return () => { confirmationEpoch.current++; };
+  }, [user?.id, fromMap, routeSpotId, selectedSpotId]);
+
   useEffect(() => {
     void loadCheckins();
     const interval = setInterval(() => void loadCheckins(), 30000);
@@ -128,25 +136,33 @@ export default function LiveCheckInScreen() {
       return;
     }
 
+    const confirmedUserId = user.id;
+    const confirmedEpoch = confirmationEpoch.current;
+    const stillConfirmed = () => confirmationEpoch.current === confirmedEpoch &&
+      useAuthStore.getState().user?.id === confirmedUserId;
     try {
       setLoading(true);
       const freshPosition = await getVerifiedCoordinates();
+      if (!stillConfirmed()) return;
       const { data, error } = await supabase.rpc('verified_live_check_in', {
         p_spot_id: selectedSpotId,
         p_latitude: freshPosition.latitude,
         p_longitude: freshPosition.longitude,
         p_message: message.trim() || null,
       });
+      if (!stillConfirmed()) return;
       if (error) throw error;
       const result = (data || {}) as { xp_awarded?: number; distance_meters?: number; spot_name?: string };
       setMessage('');
       setVerifiedPosition(freshPosition);
       await loadCheckins();
+      if (!stillConfirmed()) return;
       Alert.alert(
         'Checked in',
         `${result.spot_name || 'Spot'} verified${Number.isFinite(Number(result.distance_meters)) ? ` · ${Math.round(Number(result.distance_meters))}m away` : ''}${result.xp_awarded ? ` · +${result.xp_awarded} XP` : ''}.`
       );
     } catch (error: any) {
+      if (!stillConfirmed()) return;
       Alert.alert('Could not check in', error?.message || 'Your location could not be verified at this spot.');
     } finally {
       setLoading(false);
