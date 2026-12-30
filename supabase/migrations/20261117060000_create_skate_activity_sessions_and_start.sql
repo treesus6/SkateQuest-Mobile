@@ -22,7 +22,7 @@ create table if not exists public.skate_activity_sessions (
   duration_minutes integer null,
   trick_count integer not null default 0,
   xp_awarded integer not null default 0,
-  status text not null default 'active' check (status in ('active', 'completed')),
+  status text not null default 'active' check (status in ('active', 'completed', 'cancelled')), -- 'cancelled' matches live: start_skate_activity_session cancels stale sessions
   created_at timestamptz not null default now()
 );
 
