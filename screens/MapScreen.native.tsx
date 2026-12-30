@@ -1,7 +1,8 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { View, Text, TouchableOpacity, Alert, ScrollView, Linking, Image } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Mapbox from '@rnmapbox/maps';
+import { useFocusEffect } from 'expo-router';
 import * as Location from 'expo-location';
 import { useNavigation } from '../lib/useNavigation';
 import { NativeStackNavigationProp } from '../lib/useNavigation';
@@ -17,6 +18,8 @@ import {
 } from 'lucide-react-native';
 import { spotsService } from '../lib/spotsService';
 import { shopsService } from '../lib/shopsService';
+import { savedSpotsService } from '../lib/savedSpotsService';
+import { Logger } from '../lib/logger';
 import { PersistentCache } from '../lib/persistentCache';
 import { useNetworkStore } from '../stores/useNetworkStore';
 import { useAuthStore } from '../stores/useAuthStore';
@@ -25,6 +28,7 @@ import MapStyleSelector from '../components/MapStyleSelector';
 import MapDirections from '../components/MapDirections';
 import MapFilters from '../components/MapFilters';
 import { isMapboxConfigured, mapboxConfigurationError } from '../lib/mapboxSetup';
+import { isRenderableMapPoint, parseMapCoordinates } from '../lib/geoCoordinates';
 
 type NavigationProp = NativeStackNavigationProp<RootStackParamList>;
 
@@ -57,13 +61,20 @@ const CONDITION_LABELS: Record<string, string> = {
 export default function MapScreen() {
   const navigation = useNavigation<NavigationProp>();
   const { user } = useAuthStore();
+  const isConnected = useNetworkStore(state => state.isConnected);
   const cameraRef = useRef<Mapbox.Camera>(null);
   const mapRef = useRef<Mapbox.MapView>(null);
   const portalMarkerRef = useRef<any>(null);
   const regionDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastCoordsRef = useRef<{ lat: number; lng: number } | null>(null);
+  const wasConnectedRef = useRef(isConnected);
+  const latestLoadIdRef = useRef(0);
   const [spots, setSpots] = useState<SkateSpot[]>([]);
   const [shops, setShops] = useState<Shop[]>([]);
   const [loading, setLoading] = useState(true);
+  const [spotsSource, setSpotsSource] = useState<'live' | 'cached' | null>(null);
+  const [spotsLoadError, setSpotsLoadError] = useState<string | null>(null);
+  const [locationDenied, setLocationDenied] = useState(false);
   const [mapError, setMapError] = useState<string | null>(null);
   const [mapInstance, setMapInstance] = useState(0);
   const [userLocation, setUserLocation] = useState<Location.LocationObject | null>(null);
@@ -89,14 +100,39 @@ export default function MapScreen() {
 
     SkateEvents.mapOpened();
     void requestLocationPermission();
-    AsyncStorage.getItem(SAVED_SPOTS_KEY).then((raw: string | null) => {
-      if (raw) {
-        try {
-          setSavedSpotIds(new Set(JSON.parse(raw)));
-        } catch {}
-      }
-    });
   }, []);
+
+  // Bookmarks live in the user_saved_spots server table. AsyncStorage only
+  // holds a read fallback; local-only ids reconcile to the server here and
+  // again whenever the connection comes back.
+  const loadSavedSpots = async () => {
+    let localIds: string[] = [];
+    try {
+      const raw = await AsyncStorage.getItem(SAVED_SPOTS_KEY);
+      if (raw) localIds = JSON.parse(raw) as string[];
+    } catch {}
+    if (!user?.id) {
+      setSavedSpotIds(new Set(localIds));
+      return;
+    }
+    try {
+      const { data } = await savedSpotsService.reconcileSavedSpots(user.id, localIds);
+      setSavedSpotIds(new Set(data));
+      await AsyncStorage.setItem(SAVED_SPOTS_KEY, JSON.stringify(data));
+    } catch (error) {
+      Logger.error('Saved spots reconcile failed', error);
+      setSavedSpotIds(new Set(localIds));
+    }
+  };
+
+  useEffect(() => {
+    void loadSavedSpots();
+  }, [user?.id]);
+
+  useEffect(() => {
+    if (!wasConnectedRef.current && isConnected && user?.id) void loadSavedSpots();
+    wasConnectedRef.current = isConnected;
+  }, [isConnected, user?.id]);
 
   useEffect(() => {
     if (!selectedSpot) {
@@ -123,14 +159,17 @@ export default function MapScreen() {
     };
   }, [selectedSpot?.id]);
 
-  const applyLocation = (location: Location.LocationObject) => {
+  const applyLocation = (location: Location.LocationObject): boolean => {
+    const center = parseMapCoordinates(location.coords.latitude, location.coords.longitude);
+    if (!center) return false;
     setUserLocation(location);
-    setCenterCoordinates([location.coords.longitude, location.coords.latitude]);
+    setCenterCoordinates(center);
     cameraRef.current?.setCamera({
-      centerCoordinate: [location.coords.longitude, location.coords.latitude],
+      centerCoordinate: center,
       zoomLevel: 12,
       animationDuration: 700,
     });
+    return true;
   };
 
   const requestLocationPermission = async () => {
@@ -138,14 +177,16 @@ export default function MapScreen() {
     try {
       const { status } = await Location.requestForegroundPermissionsAsync();
       if (status !== 'granted') {
+        // Do not silently sit at the default [0, 20] coordinates: say why.
+        setLocationDenied(true);
         setLoading(false);
         return;
       }
+      setLocationDenied(false);
 
       const lastKnown = await Location.getLastKnownPositionAsync().catch(() => null);
-      if (lastKnown) {
+      if (lastKnown && applyLocation(lastKnown)) {
         usedLastKnown = true;
-        applyLocation(lastKnown);
         void loadSpots(lastKnown.coords.latitude, lastKnown.coords.longitude);
       }
 
@@ -156,7 +197,9 @@ export default function MapScreen() {
         setTimeout(() => reject(new Error('Location request timed out')), LOCATION_TIMEOUT_MS);
       });
       const location = await Promise.race([currentPromise, timeoutPromise]);
-      applyLocation(location);
+      if (!applyLocation(location)) {
+        throw new Error('Location provider returned invalid GPS coordinates');
+      }
       await loadSpots(location.coords.latitude, location.coords.longitude);
     } catch (error) {
       console.warn('Location unavailable; keeping the map usable:', error);
@@ -166,12 +209,14 @@ export default function MapScreen() {
     }
   };
 
-  const loadSpots = async (lat: number, lng: number) => {
+  const loadSpots = useCallback(async (lat: number, lng: number) => {
+    const loadId = ++latestLoadIdRef.current;
+    const isLatest = () => loadId === latestLoadIdRef.current;
+    lastCoordsRef.current = { lat, lng };
     const cacheKey = `spots_nearby_${lat.toFixed(2)}_${lng.toFixed(2)}`;
     const shopCacheKey = `shops_nearby_${lat.toFixed(2)}_${lng.toFixed(2)}`;
     const CACHE_TTL = 60 * 60 * 1000;
     const STALE_WINDOW = 23 * 60 * 60 * 1000;
-    const { isConnected } = useNetworkStore.getState();
 
     try {
       if (!isConnected) {
@@ -179,7 +224,18 @@ export default function MapScreen() {
           PersistentCache.get<SkateSpot[]>(cacheKey, STALE_WINDOW),
           PersistentCache.get<Shop[]>(shopCacheKey, STALE_WINDOW),
         ]);
-        if (cachedSpots) setSpots(cachedSpots.data);
+        if (!isLatest()) return;
+        if (cachedSpots) {
+          setSpots(cachedSpots.data);
+          setSpotsSource('cached');
+          setSpotsLoadError(null);
+        } else {
+          setSpots([]);
+          setSpotsSource(null);
+          setSpotsLoadError(
+            'You are offline and no saved spots are available for this area.'
+          );
+        }
         if (cachedShops) setShops(cachedShops.data);
         return;
       }
@@ -188,32 +244,70 @@ export default function MapScreen() {
         spotsService.getNearby(lat, lng, SEARCH_RADIUS_KM * 1000),
         shopsService.getNearby(lat, lng, SEARCH_RADIUS_KM).catch(() => ({ data: [], error: null })),
       ]);
+      if (!isLatest()) return;
       if (error) {
         const cached = await PersistentCache.get<SkateSpot[]>(cacheKey, STALE_WINDOW);
-        if (cached) setSpots(cached.data);
+        if (!isLatest()) return;
+        if (cached) {
+          setSpots(cached.data);
+          setSpotsSource('cached');
+          setSpotsLoadError(null);
+        } else {
+          setSpots([]);
+          setSpotsSource(null);
+          setSpotsLoadError(
+            'Could not load nearby spots. Check your connection and try again.'
+          );
+        }
       } else {
         const spotsData = (data || []) as SkateSpot[];
         setSpots(spotsData);
+        setSpotsSource('live');
+        setSpotsLoadError(null);
         await PersistentCache.set(cacheKey, spotsData, CACHE_TTL);
       }
 
+      if (!isLatest()) return;
       const shopsData = (shopsResult.data || []) as Shop[];
       setShops(shopsData);
       await PersistentCache.set(shopCacheKey, shopsData, CACHE_TTL);
     } catch (error) {
+      if (!isLatest()) return;
       const [cachedSpots, cachedShops] = await Promise.all([
         PersistentCache.get<SkateSpot[]>(cacheKey, STALE_WINDOW),
         PersistentCache.get<Shop[]>(shopCacheKey, STALE_WINDOW),
       ]);
+      if (!isLatest()) return;
       if (cachedSpots) {
         setSpots(cachedSpots.data);
+        setSpotsSource('cached');
+        setSpotsLoadError(null);
         if (cachedShops) setShops(cachedShops.data);
       } else {
-        console.error('Error loading spots:', error);
+        setSpots([]);
+        setSpotsSource(null);
+        setSpotsLoadError('Could not load nearby spots. Check your connection and try again.');
+        Logger.error('Error loading spots:', error);
       }
     } finally {
-      setLoading(false);
+      if (isLatest()) setLoading(false);
     }
+  }, [isConnected]);
+
+  useFocusEffect(useCallback(() => {
+    // The tab stays mounted under Add Spot. Refresh the last requested area
+    // when returning, without moving the camera or requesting GPS again.
+    // On first focus, GPS owns the initial request.
+    const coords = lastCoordsRef.current;
+    if (coords) void loadSpots(coords.lat, coords.lng);
+  }, [loadSpots]));
+
+  const retryLoadSpots = () => {
+    setSpotsLoadError(null);
+    setLoading(true);
+    const coords = lastCoordsRef.current;
+    if (coords) void loadSpots(coords.lat, coords.lng);
+    else void requestLocationPermission();
   };
 
   const onRegionDidChange = () => {
@@ -222,7 +316,10 @@ export default function MapScreen() {
       if (!userLocation && loading) return;
       if (mapRef.current) {
         const center = await mapRef.current.getCenter();
-        if (center) void loadSpots(center[1], center[0]);
+        if (center) {
+          const validCenter = parseMapCoordinates(center[1], center[0]);
+          if (validCenter) void loadSpots(validCenter[1], validCenter[0]);
+        }
       }
     }, 800);
   };
@@ -242,7 +339,7 @@ export default function MapScreen() {
     try {
       const currentCenter = await mapRef.current?.getCenter();
       if (currentCenter && currentCenter.length >= 2) {
-        mapCenter = [currentCenter[0], currentCenter[1]];
+        mapCenter = parseMapCoordinates(currentCenter[1], currentCenter[0]);
       }
     } catch {
       mapCenter = null;
@@ -253,11 +350,34 @@ export default function MapScreen() {
     );
   };
   const toggleSave = async (spot: SkateSpot) => {
-    const next = new Set(savedSpotIds);
-    if (next.has(spot.id)) next.delete(spot.id);
-    else next.add(spot.id);
+    const previous = new Set(savedSpotIds);
+    const saving = !previous.has(spot.id);
+    const next = new Set(previous);
+    if (saving) next.add(spot.id);
+    else next.delete(spot.id);
     setSavedSpotIds(next);
     await AsyncStorage.setItem(SAVED_SPOTS_KEY, JSON.stringify(Array.from(next)));
+
+    // Signed out, or offline: the bookmark stays device-only in AsyncStorage
+    // and reconciles to the server table on sign-in / reconnect.
+    if (!user?.id || !isConnected) return;
+
+    try {
+      if (saving) await savedSpotsService.saveSpot(user.id, spot.id);
+      else await savedSpotsService.unsaveSpot(user.id, spot.id);
+    } catch (error) {
+      Logger.error('Bookmark sync failed', error, { spot_id: spot.id });
+      // Optimistic UI must roll back: never show a bookmark the server
+      // did not confirm.
+      setSavedSpotIds(previous);
+      await AsyncStorage.setItem(SAVED_SPOTS_KEY, JSON.stringify(Array.from(previous)));
+      Alert.alert(
+        'Bookmark not saved',
+        saving
+          ? 'Your bookmark was not saved to your account. Check your connection and try again.'
+          : 'Your bookmark could not be removed. Check your connection and try again.'
+      );
+    }
   };
 
   const reportCondition = async (condition: string) => {
@@ -291,6 +411,8 @@ export default function MapScreen() {
   const filteredSpots = useMemo(
     () =>
       spots.filter(spot => {
+        // Never hand malformed cached/database coordinates to native Mapbox.
+        if (!isRenderableMapPoint(spot.latitude, spot.longitude)) return false;
         const type = (spot.spot_type?.toLowerCase() ?? 'park') as keyof typeof activeFilters;
         return activeFilters[type] ?? false;
       }),
@@ -298,7 +420,10 @@ export default function MapScreen() {
   );
 
   const filteredShops = useMemo(
-    () => (activeFilters.shop ? shops : []),
+    () =>
+      activeFilters.shop
+        ? shops.filter(shop => isRenderableMapPoint(shop.latitude, shop.longitude))
+        : [],
     [shops, activeFilters.shop]
   );
   const spotsWithoutPhotos = useMemo(
@@ -327,10 +452,18 @@ export default function MapScreen() {
         key={mapInstance}
         ref={mapRef}
         style={{ flex: 1 }}
+        surfaceView={false}
         styleURL={mapStyle}
         onRegionDidChange={() => onRegionDidChange()}
-        onDidFinishLoadingMap={() => setMapError(null)}
-        onDidFailLoadingMap={() => setMapError('Map tiles could not be loaded.')}
+        // A loaded style is not proof that tiles actually rendered. Only clear
+        // a prior map error after Mapbox reports a complete frame.
+        onDidFinishRenderingMapFully={() => setMapError(null)}
+        onMapLoadingError={() => {
+          setMapError('Mapbox reported a style or tile loading error. Check connectivity and token access.');
+        }}
+        onDidFailLoadingMap={() => {
+          setMapError('Mapbox could not load its style or tiles. Check network access and Mapbox token restrictions.');
+        }}
       >
         <Mapbox.Camera
           ref={cameraRef}
@@ -376,7 +509,7 @@ export default function MapScreen() {
             id="clusters"
             filter={['has', 'point_count']}
             style={{
-              circleColor: '#E36D3F',
+              circleColor: '#d2673d',
               circleRadius: ['step', ['get', 'point_count'], 20, 10, 30, 50, 40],
               circleOpacity: 0.8,
             }}
@@ -419,7 +552,7 @@ export default function MapScreen() {
               ['literal', savedIdsArray.length > 0 ? savedIdsArray : ['']] as any,
             ]}
             style={{
-              circleColor: '#D8F04B',
+              circleColor: '#FFD700',
               circleRadius: 11,
               circleStrokeWidth: 2,
               circleStrokeColor: '#ffffff',
@@ -553,10 +686,10 @@ export default function MapScreen() {
       )}
 
       <TouchableOpacity
-        className="absolute top-[110px] right-5 bg-[#0B1018]/95 rounded-[14px] w-[50px] h-[50px] justify-center items-center border border-[#343B46] shadow-lg"
+        className="absolute top-[110px] right-5 bg-white dark:bg-gray-800 rounded-full w-[50px] h-[50px] justify-center items-center shadow-lg"
         onPress={() => setShowFilters(true)}
       >
-        <Grid3x3 color="#E36D3F" size={22} />
+        <Grid3x3 color="#d2673d" size={22} />
       </TouchableOpacity>
 
       <MapFilters
@@ -568,27 +701,84 @@ export default function MapScreen() {
 
       {userLocation && (
         <TouchableOpacity
-          className="absolute top-[50px] right-5 bg-[#0B1018]/95 rounded-[14px] w-[50px] h-[50px] justify-center items-center border border-[#343B46] shadow-lg"
+          className="absolute top-[50px] right-5 bg-white dark:bg-gray-800 rounded-full w-[50px] h-[50px] justify-center items-center shadow-lg"
           onPress={goToUserLocation}
         >
-          <Crosshair color="#D8F04B" size={24} />
+          <Crosshair color="#d2673d" size={24} />
         </TouchableOpacity>
       )}
 
-      <View className="absolute top-[48px] left-4 bg-[#0B1018]/95 border border-[#343B46] px-3 py-2.5 rounded-[14px] shadow-lg">
-        <Text className="text-[9px] font-black tracking-[2px] text-[#E36D3F]">SKATE MAP // LIVE</Text>
-        <Text className="mt-0.5 text-[12px] font-black text-[#F5F0E7]">
-          {loading
-            ? 'SCANNING THE STREETS…'
-            : `${filteredSpots.length} SPOTS${activeFilters.shop ? ` · ${filteredShops.length} SHOPS` : ''}`}
-        </Text>
-      </View>
-
-      {savedSpotIds.size > 0 && (
-        <View className="absolute top-[104px] left-4 bg-[#D8F04B] px-3 py-1.5 rounded-[10px] shadow">
-          <Text className="text-[#07080B] font-black text-[10px] tracking-wide">{savedSpotIds.size} SAVED LINES</Text>
+      <View className="absolute top-[50px] left-5 right-20 z-10" pointerEvents="box-none">
+        <View className="self-start bg-[#D2673D] px-4 py-2 rounded-full shadow-lg">
+          <Text className="text-white font-bold text-sm">
+            {loading
+              ? 'Finding nearby spots…'
+              : locationDenied
+                ? 'Location off'
+                : spotsLoadError && spotsSource !== 'cached'
+                  ? 'Spots unavailable'
+                  : `${filteredSpots.length} spots${activeFilters.shop ? ` · ${filteredShops.length} shops` : ''} nearby`}
+          </Text>
         </View>
-      )}
+
+        {spotsSource === 'cached' && !loading && (
+          <View className="self-start mt-2 bg-[#3B2F0B] border border-[#8A6D1B] px-3 py-1.5 rounded-full shadow">
+            <Text className="text-[#FCD34D] font-bold text-xs">
+              Showing saved spots — offline data, up to 23h old
+            </Text>
+          </View>
+        )}
+
+        {savedSpotIds.size > 0 && (
+          <View className="self-start mt-2 bg-yellow-500 px-3 py-1.5 rounded-full shadow">
+            <Text className="text-white font-bold text-xs">⭐ {savedSpotIds.size} saved</Text>
+          </View>
+        )}
+
+        {locationDenied && (
+          <View className="mt-2 rounded-2xl border border-[#6B3325] bg-[#15100F] p-4">
+            <Text className="text-base font-black text-white">Location is off</Text>
+            <Text className="mt-1 text-sm text-gray-400">
+              SkateQuest can&apos;t show spots near you without location access, so the map is
+              showing a default view. Turn location on to find spots nearby.
+            </Text>
+            <View className="flex-row gap-2 mt-3">
+              <TouchableOpacity
+                className="flex-1 min-h-[44px] flex-row items-center justify-center rounded-xl bg-[#D2673D]"
+                onPress={() => Linking.openSettings()}
+                accessibilityRole="button"
+                accessibilityLabel="Open location settings"
+              >
+                <Text className="font-black text-white">Open settings</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                className="flex-1 min-h-[44px] flex-row items-center justify-center rounded-xl bg-[#1B1110] border border-[#5B2D22]"
+                onPress={() => void requestLocationPermission()}
+                accessibilityRole="button"
+                accessibilityLabel="Try location again"
+              >
+                <Text className="font-black text-white">Try again</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        )}
+
+        {spotsLoadError && !loading && (
+          <View className="mt-2 rounded-2xl border border-[#6B3325] bg-[#15100F] p-4">
+            <Text className="text-base font-black text-white">Spots could not load</Text>
+            <Text className="mt-1 text-sm text-gray-400">{spotsLoadError}</Text>
+            <TouchableOpacity
+              className="mt-3 min-h-[44px] flex-row items-center justify-center gap-2 rounded-xl bg-[#D2673D]"
+              onPress={retryLoadSpots}
+              accessibilityRole="button"
+              accessibilityLabel="Retry loading nearby spots"
+            >
+              <RotateCcw color="#FFFFFF" size={18} />
+              <Text className="font-black text-white">Retry</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+      </View>
 
       {!selectedSpot &&
         !selectedShop &&
@@ -597,7 +787,7 @@ export default function MapScreen() {
         filteredSpots.length > 0 && (
           <View className="absolute bottom-[92px] left-0 right-0">
             <Text className="px-5 mb-2 text-xs font-black tracking-widest text-white">
-              SPOT RADAR // TAP TO DROP IN
+              NEARBY SPOTS
             </Text>
             <ScrollView
               horizontal
@@ -607,7 +797,7 @@ export default function MapScreen() {
               {filteredSpots.slice(0, 12).map(spot => (
                 <TouchableOpacity
                   key={spot.id}
-                  className="w-[218px] rounded-[18px] border border-[#343B46] bg-[#0D1117]/95 p-4"
+                  className="w-[210px] rounded-2xl border border-[#2A303A] bg-[#10151D] p-4"
                   onPress={() => {
                     setSelectedSpot(spot);
                     cameraRef.current?.setCamera({
@@ -632,7 +822,7 @@ export default function MapScreen() {
         )}
 
       {selectedSpot && !showDirections && (
-        <View className="absolute bottom-[100px] left-4 right-4 bg-[#0B1018]/95 border border-[#343B46] rounded-[22px] p-4 shadow-lg">
+        <View className="absolute bottom-[100px] left-5 right-5 bg-white dark:bg-gray-800 rounded-2xl p-4 shadow-lg">
           {selectedSpot.image_url ? (
             <Image
               source={{ uri: selectedSpot.image_url }}
@@ -643,16 +833,16 @@ export default function MapScreen() {
           ) : null}
           <View className="flex-row justify-between items-start mb-1">
             <View className="flex-1 mr-2">
-              <Text className="text-xl font-black text-[#F5F0E7] mb-0.5">
+              <Text className="text-lg font-bold text-gray-800 dark:text-gray-100 mb-0.5">
                 {selectedSpot.name}
               </Text>
               <View className="flex-row items-center gap-2 flex-wrap">
-                <Text className="text-xs font-black uppercase tracking-wide text-[#929AA7]">
+                <Text className="text-sm text-gray-500 dark:text-gray-400">
                   {selectedSpot.difficulty || 'Unknown'}
                 </Text>
                 {spotCondition && (
-                  <View className="bg-[#D8F04B] px-2 py-1 rounded-[9px]">
-                    <Text className="text-[10px] font-black text-[#07080B]">
+                  <View className="bg-gray-100 dark:bg-gray-700 px-2 py-0.5 rounded-full">
+                    <Text className="text-xs font-semibold text-gray-600 dark:text-gray-300">
                       {CONDITION_LABELS[spotCondition] ?? spotCondition}
                     </Text>
                   </View>
@@ -678,7 +868,7 @@ export default function MapScreen() {
           </View>
 
           <View className="mb-3">
-            <Text className="text-[9px] text-[#E36D3F] mb-2 font-black tracking-[1.4px]">SPOT CONDITIONS // TAP TO REPORT</Text>
+            <Text className="text-xs text-gray-400 mb-1.5 font-medium">Report conditions:</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false}>
               <View className="flex-row gap-2">
                 {CONDITION_OPTIONS.map(opt => {
@@ -690,13 +880,13 @@ export default function MapScreen() {
                       disabled={reportingCondition}
                       className={`flex-row items-center gap-1 px-3 py-1.5 rounded-full border ${
                         isActive
-                          ? 'bg-[#E36D3F] border-[#E36D3F]'
-                          : 'bg-[#12171E] border-[#343B46]'
+                          ? 'bg-[#D2673D] border-brand-terracotta'
+                          : 'bg-gray-50 dark:bg-gray-700 border-gray-200 dark:border-gray-600'
                       }`}
                     >
                       <Text className="text-sm">{opt.emoji}</Text>
                       <Text
-                        className={`text-[10px] font-black ${isActive ? 'text-[#07080B]' : 'text-[#B7BEC8]'}`}
+                        className={`text-xs font-semibold ${isActive ? 'text-white' : 'text-gray-600 dark:text-gray-300'}`}
                       >
                         {opt.label}
                       </Text>
@@ -709,21 +899,21 @@ export default function MapScreen() {
 
           <View className="flex-row gap-2.5">
             <TouchableOpacity
-              className="flex-1 bg-[#D8F04B] p-3 rounded-[12px] items-center flex-row justify-center gap-1.5"
+              className="flex-1 bg-[#D2673D] p-3 rounded-lg items-center flex-row justify-center gap-1.5"
               onPress={() => setShowDirections(true)}
             >
-              <Navigation color="#07080B" size={14} />
-              <Text className="text-[#07080B] font-black text-xs tracking-wide">DROP IN</Text>
+              <Navigation color="#fff" size={14} />
+              <Text className="text-white font-semibold text-sm">Directions</Text>
             </TouchableOpacity>
             <TouchableOpacity
-              className="flex-1 bg-[#171C24] border border-[#343B46] p-3 rounded-[12px] items-center"
+              className="flex-1 bg-brand-beige dark:bg-gray-700 p-3 rounded-lg items-center"
               onPress={() => {
                 navigation.navigate('SpotDetail', { spotId: selectedSpot.id });
                 setSelectedSpot(null);
               }}
             >
-              <Text className="text-[#F5F0E7] font-black text-xs tracking-wide">
-                SPOT DETAILS
+              <Text className="text-gray-800 dark:text-gray-100 font-semibold text-sm">
+                View Details
               </Text>
             </TouchableOpacity>
           </View>
@@ -731,18 +921,18 @@ export default function MapScreen() {
       )}
 
       {selectedShop && !showDirections && (
-        <View className="absolute bottom-[100px] left-4 right-4 bg-[#0B1018]/95 border border-[#343B46] rounded-[22px] p-4 shadow-lg z-10">
+        <View className="absolute bottom-[100px] left-5 right-5 bg-white dark:bg-gray-800 rounded-2xl p-4 shadow-lg z-10">
           <View className="flex-row justify-between items-start mb-3">
             <View className="flex-1 mr-2">
-              <Text className="text-xl font-black text-[#F5F0E7]">
+              <Text className="text-lg font-bold text-gray-800 dark:text-gray-100">
                 {selectedShop.name}
               </Text>
-              <Text className="text-xs font-bold text-[#929AA7] mt-1">
+              <Text className="text-sm text-gray-500 dark:text-gray-400 mt-1">
                 {selectedShop.address}
               </Text>
               {selectedShop.verified && (
-                <Text className="text-[10px] text-[#D8F04B] mt-2 font-black tracking-wide">
-                  VERIFIED SKATE SHOP
+                <Text className="text-xs text-green-600 dark:text-green-400 mt-1 font-semibold">
+                  Verified skate shop
                 </Text>
               )}
             </View>
@@ -752,20 +942,20 @@ export default function MapScreen() {
           </View>
           <View className="flex-row gap-2.5">
             <TouchableOpacity
-              className="flex-1 bg-[#D8F04B] p-3 rounded-[12px] items-center flex-row justify-center gap-1.5"
+              className="flex-1 bg-[#D2673D] p-3 rounded-lg items-center flex-row justify-center gap-1.5"
               onPress={() => setShowDirections(true)}
             >
-              <Navigation color="#07080B" size={14} />
-              <Text className="text-[#07080B] font-black text-xs tracking-wide">DROP IN</Text>
+              <Navigation color="#fff" size={14} />
+              <Text className="text-white font-semibold text-sm">Directions</Text>
             </TouchableOpacity>
             <TouchableOpacity
-              className="flex-1 bg-[#171C24] border border-[#343B46] p-3 rounded-[12px] items-center"
+              className="flex-1 bg-brand-beige dark:bg-gray-700 p-3 rounded-lg items-center"
               disabled={!selectedShop.website}
               onPress={() => selectedShop.website && Linking.openURL(selectedShop.website)}
               style={{ opacity: selectedShop.website ? 1 : 0.5 }}
             >
-              <Text className="text-[#F5F0E7] font-black text-xs tracking-wide">
-                {selectedShop.website ? 'SHOP SITE' : 'NO WEBSITE'}
+              <Text className="text-gray-800 dark:text-gray-100 font-semibold text-sm">
+                {selectedShop.website ? 'Website' : 'No Website'}
               </Text>
             </TouchableOpacity>
           </View>
@@ -773,13 +963,12 @@ export default function MapScreen() {
       )}
 
       <TouchableOpacity
-        className="absolute bottom-5 right-4 bg-[#D8F04B] border-[3px] border-[#07080B] rounded-[18px] min-w-[118px] h-[52px] px-4 flex-row gap-2 justify-center items-center shadow-lg"
+        className="absolute bottom-6 right-5 bg-[#D2673D] rounded-full w-14 h-14 justify-center items-center shadow-lg"
         onPress={() => void openAddSpot()}
         accessibilityRole="button"
         accessibilityLabel="Add a skate spot"
       >
-        <Text className="text-[#07080B] text-xl font-black">+</Text>
-        <Text className="text-[#07080B] text-[10px] font-black tracking-[1.2px]">DROP SPOT</Text>
+        <Text className="text-white text-3xl font-light">+</Text>
       </TouchableOpacity>
     </View>
   );

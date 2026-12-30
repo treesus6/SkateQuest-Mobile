@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
   ActivityIndicator,
@@ -18,17 +18,14 @@ import { useAuthStore } from '../stores/useAuthStore';
 import { spotsService } from '../lib/spotsService';
 import { deleteFromStorage, pickImage, uploadImage } from '../lib/mediaUpload';
 import { Logger } from '../lib/logger';
-import {
-  getSpotPersistenceError,
-  getSpotSubmissionErrorMessage,
-  parseSpotCoordinates,
-} from '../lib/spotSubmission';
+import { getSpotPersistenceError, getSpotSubmissionErrorMessage, getSpotSubmissionFailure } from '../lib/spotSubmission';
 import { isMapboxConfigured, mapboxConfigurationError } from '../lib/mapboxSetup';
+import { parseMapCoordinates } from '../lib/geoCoordinates';
 
-const ACCENT = '#E36D3F';
-const ACID = '#D8F04B';
-const PAPER = '#F5F0E7';
+const ACCENT = '#D2673D';
 const BG = '#05070B';
+const CARD = '#101722';
+const BORDER = '#202B3A';
 const NEUTRAL_CENTER: [number, number] = [0, 20];
 const OBSTACLES = [
   'Stairs',
@@ -51,14 +48,14 @@ export default function AddSpotScreen() {
   const route = useRoute<any>();
   const user = useAuthStore(state => state.user);
   const cameraRef = useRef<Mapbox.Camera>(null);
-  const locationRequest = useRef(0);
-  const routedCoordinates = parseSpotCoordinates(route.params?.latitude, route.params?.longitude);
-  const hasRoutePoint = routedCoordinates !== null;
+  const routePoint = parseMapCoordinates(route.params?.latitude, route.params?.longitude);
+  const autoLocateOnMount = useRef(routePoint === null);
+  const selectionGeneration = useRef(0);
 
   const [coordinates, setCoordinates] = useState<[number, number]>(
-    routedCoordinates ?? NEUTRAL_CENTER
+    routePoint ?? NEUTRAL_CENTER
   );
-  const [hasCoordinates, setHasCoordinates] = useState(hasRoutePoint);
+  const [hasCoordinates, setHasCoordinates] = useState(routePoint !== null);
   const [name, setName] = useState('');
   const [difficulty, setDifficulty] = useState<(typeof DIFFICULTIES)[number]>('Beginner');
   const [spotType, setSpotType] = useState<(typeof TYPES)[number]>('park');
@@ -73,14 +70,17 @@ export default function AddSpotScreen() {
   const [submitting, setSubmitting] = useState(false);
   const [locating, setLocating] = useState(false);
   const [locationMessage, setLocationMessage] = useState<string | null>(null);
+  const [mapReady, setMapReady] = useState(false);
+  const [mapError, setMapError] = useState<string | null>(null);
 
-  const locate = async () => {
-    const request = ++locationRequest.current;
+  const locate = useCallback(async () => {
+    const generation = ++selectionGeneration.current;
+    const isCurrent = () => selectionGeneration.current === generation;
     setLocating(true);
     setLocationMessage(null);
     try {
       const permission = await Location.requestForegroundPermissionsAsync();
-      if (request !== locationRequest.current) return;
+      if (!isCurrent()) return;
       if (permission.status !== 'granted') {
         setLocationMessage('Location permission is off. Tap the real spot on the map instead.');
         return;
@@ -88,9 +88,12 @@ export default function AddSpotScreen() {
       const location = await Location.getCurrentPositionAsync({
         accuracy: Location.Accuracy.Balanced,
       });
-      if (request !== locationRequest.current) return;
-      const next = parseSpotCoordinates(location.coords.latitude, location.coords.longitude);
-      if (!next) throw new Error('Your device returned an invalid location. Choose a pin on the map.');
+      if (!isCurrent()) return;
+      const next = parseMapCoordinates(location.coords.latitude, location.coords.longitude);
+      if (!next) {
+        setLocationMessage('Your device returned invalid GPS coordinates. Move the pin manually or try again.');
+        return;
+      }
       setCoordinates(next);
       setHasCoordinates(true);
       cameraRef.current?.setCamera({
@@ -99,21 +102,21 @@ export default function AddSpotScreen() {
         animationDuration: 700,
       });
     } catch (error) {
-      if (request !== locationRequest.current) return;
+      if (!isCurrent()) return;
       setLocationMessage(
         error instanceof Error ? error.message : 'Could not get your current location.'
       );
     } finally {
-      if (request === locationRequest.current) setLocating(false);
+      if (isCurrent()) setLocating(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    if (isMapboxConfigured && !hasRoutePoint) void locate();
+    if (isMapboxConfigured && autoLocateOnMount.current) void locate();
     return () => {
-      locationRequest.current += 1;
+      selectionGeneration.current += 1;
     };
-  }, []);
+  }, [locate]);
 
   if (!isMapboxConfigured) {
     return (
@@ -127,10 +130,10 @@ export default function AddSpotScreen() {
   const handleMapPress = (event: any) => {
     const point = event?.geometry?.coordinates;
     if (!Array.isArray(point) || point.length < 2) return;
-    const next = parseSpotCoordinates(point[1], point[0]);
+    const next = parseMapCoordinates(point[1], point[0]);
     if (!next) return;
-    // A chosen pin takes precedence over any pending GPS request.
-    locationRequest.current += 1;
+    // A valid manual pin takes precedence over any outstanding GPS result.
+    selectionGeneration.current += 1;
     setLocating(false);
     setLocationMessage(null);
     setCoordinates(next);
@@ -169,6 +172,13 @@ export default function AddSpotScreen() {
         'Location required',
         'Tap the real spot on the map or use your current location.'
       );
+      return;
+    }
+    // Map rendering is visual-only: a GPS or manually selected valid pin can be saved
+    // even when Mapbox tiles are still loading or failed to render.
+    const validCoordinates = parseMapCoordinates(coordinates[1], coordinates[0]);
+    if (!validCoordinates) {
+      Alert.alert('Invalid location', 'Choose a valid real-world location before saving.');
       return;
     }
     let uploadedPhotoUrl: string | null = null;
@@ -259,7 +269,17 @@ export default function AddSpotScreen() {
           Logger.warn('Orphan spot photo cleanup failed', cleanupError);
         }
       }
-      Alert.alert('Spot not saved', getSpotSubmissionErrorMessage(error));
+      const failure = getSpotSubmissionFailure(createdId, error);
+      Alert.alert(
+        failure.title,
+        failure.message,
+        failure.spotId
+          ? [
+              { text: 'Check spot', onPress: () => navigation.navigate('SpotDetail', { spotId: failure.spotId }) },
+              { text: 'Close', style: 'cancel' },
+            ]
+          : undefined
+      );
     } finally {
       setSubmitting(false);
     }
@@ -272,18 +292,26 @@ export default function AddSpotScreen() {
       keyboardShouldPersistTaps="handled"
     >
       <View style={s.hero}>
-        <Text style={s.eyebrow}>SPOT DROP // GPS LOCK</Text>
-        <Text style={s.title}>PIN THE{`\n`}LINE.</Text>
+        <Text style={s.eyebrow}>REAL-WORLD MAP</Text>
+        <Text style={s.title}>Add a skate spot</Text>
         <Text style={s.subtitle}>
-          Mark the real place, show what is skateable, and put it on the live scene.
+          Put the pin on the actual location. No guessed coordinates and no fake spot data.
         </Text>
       </View>
 
       <View style={s.mapCard}>
         <Mapbox.MapView
           style={StyleSheet.absoluteFill}
+          surfaceView={false}
           styleURL={Mapbox.StyleURL.Street}
           onPress={handleMapPress}
+          onWillStartLoadingMap={() => setMapReady(false)}
+          onDidFinishRenderingMapFully={() => {
+            setMapReady(true);
+            setMapError(null);
+          }}
+          onDidFailLoadingMap={() => setMapError('Mapbox could not load its map style.')}
+          onMapLoadingError={() => setMapError('Mapbox could not load map tiles. Check your connection and Mapbox token access.')}
         >
           <Mapbox.Camera
             ref={cameraRef}
@@ -294,7 +322,7 @@ export default function AddSpotScreen() {
           {hasCoordinates ? (
             <Mapbox.PointAnnotation id="new-spot" coordinate={coordinates}>
               <View style={s.pin}>
-                <MapPin color="#07080B" size={25} strokeWidth={2.8} />
+                <MapPin color="#fff" size={25} />
               </View>
             </Mapbox.PointAnnotation>
           ) : null}
@@ -309,21 +337,25 @@ export default function AddSpotScreen() {
             </Text>
           </View>
           <Pressable
-            accessibilityLabel="Use my location"
-            accessibilityRole="button"
             style={s.locateButton}
+            accessibilityRole="button"
+            accessibilityLabel="Use current location"
             onPress={() => void locate()}
             disabled={locating}
           >
             {locating ? (
-              <ActivityIndicator color="#07080B" size="small" />
+              <ActivityIndicator color={ACCENT} size="small" />
             ) : (
-              <Crosshair color="#07080B" size={20} strokeWidth={2.8} />
+              <Crosshair color={ACCENT} size={20} />
             )}
           </Pressable>
         </View>
       </View>
       {locationMessage ? <Text style={s.warning}>{locationMessage}</Text> : null}
+      {mapError ? <Text style={s.warning}>{mapError}</Text> : null}
+      {!mapReady && !mapError ? (
+        <Text style={s.warning}>Map is still drawing. You can save once a real location is selected.</Text>
+      ) : null}
 
       <View style={s.formCard}>
         <Label text="Spot name" />
@@ -422,11 +454,11 @@ export default function AddSpotScreen() {
           onPress={() => void submit()}
         >
           {submitting ? (
-            <ActivityIndicator color="#07080B" />
+            <ActivityIndicator color="#fff" />
           ) : (
             <>
-              <Plus color="#07080B" size={19} strokeWidth={3} />
-              <Text style={s.submitText}>PUT IT ON THE MAP</Text>
+              <Plus color="#fff" size={19} />
+              <Text style={s.submitText}>SAVE REAL SPOT</Text>
             </>
           )}
         </Pressable>
@@ -509,17 +541,17 @@ const s = StyleSheet.create({
   },
   container: { flex: 1, backgroundColor: BG },
   content: { paddingBottom: 48 },
-  hero: { paddingHorizontal: 18, paddingTop: 18, paddingBottom: 16 },
-  eyebrow: { color: ACCENT, fontSize: 9, fontWeight: '900', letterSpacing: 2 },
-  title: { color: PAPER, fontSize: 43, lineHeight: 39, fontWeight: '900', letterSpacing: -2.2, marginTop: 6 },
-  subtitle: { color: '#929AA7', fontSize: 12, lineHeight: 18, marginTop: 9, maxWidth: 350 },
+  hero: { padding: 20, paddingBottom: 14 },
+  eyebrow: { color: ACCENT, fontSize: 9, fontWeight: '900', letterSpacing: 1.4 },
+  title: { color: '#F7F4EF', fontSize: 27, fontWeight: '900', marginTop: 4 },
+  subtitle: { color: '#8793A4', fontSize: 12, lineHeight: 18, marginTop: 5 },
   mapCard: {
     marginHorizontal: 16,
     height: 310,
-    borderRadius: 20,
+    borderRadius: 22,
     overflow: 'hidden',
     borderWidth: 1,
-    borderColor: '#343B46',
+    borderColor: BORDER,
     backgroundColor: '#0F1722',
   },
   mapTopBar: {
@@ -546,9 +578,7 @@ const s = StyleSheet.create({
     width: 42,
     height: 42,
     borderRadius: 13,
-    backgroundColor: ACID,
-    borderWidth: 2,
-    borderColor: BG,
+    backgroundColor: '#fff',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -560,24 +590,24 @@ const s = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 3,
-    borderColor: BG,
+    borderColor: '#fff',
   },
   warning: { color: '#FBBF8A', fontSize: 11, lineHeight: 17, marginHorizontal: 20, marginTop: 9 },
   formCard: {
     margin: 16,
-    backgroundColor: '#0D1117',
-    borderRadius: 18,
+    backgroundColor: CARD,
+    borderRadius: 22,
     borderWidth: 1,
-    borderColor: '#303640',
+    borderColor: BORDER,
     padding: 16,
   },
   label: {
-    color: ACCENT,
-    fontSize: 9,
+    color: '#B8C2CF',
+    fontSize: 11,
     fontWeight: '900',
-    marginTop: 14,
+    marginTop: 12,
     marginBottom: 8,
-    letterSpacing: 1.4,
+    letterSpacing: 0.3,
   },
   input: {
     minHeight: 48,
@@ -599,9 +629,9 @@ const s = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#293648',
   },
-  chipActive: { backgroundColor: ACID, borderColor: ACID, transform: [{ rotate: '-1deg' }] },
+  chipActive: { backgroundColor: ACCENT, borderColor: ACCENT },
   chipText: { color: '#8491A2', fontSize: 10, fontWeight: '800' },
-  chipTextActive: { color: BG, fontWeight: '900' },
+  chipTextActive: { color: '#fff' },
   helper: { color: '#627083', fontSize: 10, lineHeight: 15, marginTop: 6 },
   photoButton: {
     minHeight: 70,
@@ -675,14 +705,12 @@ const s = StyleSheet.create({
   submitButton: {
     minHeight: 52,
     marginTop: 16,
-    borderRadius: 13,
-    backgroundColor: ACID,
-    borderWidth: 2,
-    borderColor: BG,
+    borderRadius: 14,
+    backgroundColor: ACCENT,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
   },
-  submitText: { color: BG, fontSize: 11, fontWeight: '900', letterSpacing: 1.3 },
+  submitText: { color: '#fff', fontSize: 13, fontWeight: '900', letterSpacing: 0.8 },
 });

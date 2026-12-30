@@ -1,8 +1,9 @@
 name: Android Remote Emulator Smoke Test
 
+# This workflow tests a supplied/previous EAS artifact, which may predate main.
+# Do not automatically mark a new main commit as Android-verified using a stale APK.
+# Current-source APK verification runs in eas-local-preview-apk.yml.
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       apk_url:
@@ -17,7 +18,7 @@ jobs:
   smoke:
     name: Install and launch APK on Android emulator
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -43,7 +44,18 @@ jobs:
             npx expo config --type public --json > /tmp/expo-project.json
             eas whoami --non-interactive
             eas build:list --platform android --limit 20 --json --non-interactive > /tmp/builds.json
-            python3 -c 'import json,os; b=json.load(open("/tmp/builds.json")); u=next((x.get("artifacts",{}).get("buildUrl") for x in b if x.get("buildProfile")== "preview" and x.get("status")=="FINISHED" and x.get("artifacts",{}).get("buildUrl")),None); assert u,"No completed preview APK"; open(os.environ["GITHUB_ENV"],"a").write("APK_URL="+u+chr(10))'
+          python3 - <<'PY'
+          import json, os
+          builds = json.load(open('/tmp/builds.json'))
+          matches = [b for b in builds if b.get('buildProfile') == 'preview' and b.get('status') == 'FINISHED' and (b.get('artifacts') or {}).get('buildUrl')]
+          if not matches:
+              raise SystemExit('No finished signed preview APK available; run the preview build workflow first')
+          matches.sort(key=lambda b: b.get('createdAt') or '', reverse=True)
+          selected = matches[0]
+          print('Testing existing signed EAS preview build:', selected.get('id'), 'commit:', selected.get('gitCommitHash'))
+          with open(os.environ['GITHUB_ENV'], 'a') as env:
+              env.write('APK_URL=' + selected['artifacts']['buildUrl'] + chr(10))
+          PY
           fi
 
       - name: Validate APK source
@@ -69,10 +81,21 @@ jobs:
           echo "APK downloaded and ZIP structure validated"
 
       - name: Setup Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
+
+      - name: Verify APK signature and package
+        run: |
+          SDK_BUILD_TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          "$SDK_BUILD_TOOLS/apksigner" verify --verbose --print-certs /tmp/skatequest.apk
+          "$SDK_BUILD_TOOLS/aapt" dump badging /tmp/skatequest.apk | grep -Fq "package: name='com.treesus6.skatequest'"
+          echo "PASS: signed APK and expected package verified"
+
+      - name: Enable KVM acceleration
+        run: |
+          if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm; else echo '::warning::/dev/kvm unavailable'; fi
 
       - name: Android emulator startup smoke
         uses: reactivecircus/android-emulator-runner@v2
@@ -81,24 +104,13 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_6
-          script: |
-            set -euo pipefail
-            adb install -r /tmp/skatequest.apk
-            adb shell pm path com.treesus6.skatequest
-            adb logcat -c
-            adb shell am force-stop com.treesus6.skatequest || true
-            adb shell monkey -p com.treesus6.skatequest -c android.intent.category.LAUNCHER 1
-            sleep 20
-            adb shell pidof com.treesus6.skatequest | tee /tmp/skatequest.pid
-            adb shell dumpsys activity activities > /tmp/activities.txt
-            adb logcat -d -v time > /tmp/skatequest-logcat.txt
-            adb shell screencap -p /sdcard/skatequest-startup.png
-            adb pull /sdcard/skatequest-startup.png /tmp/skatequest-startup.png
-            echo "PASS: APK installed, launch intent dispatched, and app process alive after 20 seconds"
+          ram-size: 2048M
+          heap-size: 384M
+          script: bash scripts/android-smoke.sh
 
       - name: Upload startup evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: skatequest-android-emulator-evidence
           path: |
