@@ -92,3 +92,9 @@ logs/
 *.xcodeproj/
 *.xcworkspace/
 xcuserdata/*.js
+
+# Expo OTA code signing — private key must never be committed
+keys/
+private-key.pem
+**/private-key.pem
+*.private-key.pem
