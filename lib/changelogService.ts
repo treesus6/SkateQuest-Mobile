@@ -43,7 +43,8 @@ export const changelogService = {
         .select(fields)
         .order('published_at', { ascending: false, nullsFirst: false })
         .limit(1)
-        .single());
+        .single()
+        .overrideTypes<Changelog, { merge: false }>());
 
       if (error && error.code !== 'PGRST116') throw error;  // 116 = no rows
       return data || null;
@@ -59,7 +60,8 @@ export const changelogService = {
         .from('changelogs')
         .select(fields)
         .order('published_at', { ascending: false, nullsFirst: false })
-        .limit(limit));
+        .limit(limit)
+        .overrideTypes<Changelog[], { merge: false }>());
 
       if (error) throw error;
       return data || [];
@@ -75,7 +77,8 @@ export const changelogService = {
         .from('changelogs')
         .select(fields)
         .eq('version', version)
-        .single());
+        .single()
+        .overrideTypes<Changelog, { merge: false }>());
 
       if (error && error.code !== 'PGRST116') throw error;  // 116 = no rows
       return data || null;
@@ -102,7 +105,8 @@ export const changelogService = {
         .from('changelogs')
         .select(fields)
         .gt('published_at', versionData.published_at)
-        .order('published_at', { ascending: false, nullsFirst: false }));
+        .order('published_at', { ascending: false, nullsFirst: false })
+        .overrideTypes<Changelog[], { merge: false }>());
 
       if (error) throw error;
       return data || [];

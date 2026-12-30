@@ -6,8 +6,8 @@ const fields = `${canonicalFields},description,release_notes,features,bug_fixes,
 const item={id:'a',version:'1.2.3',title:'Fixture',body:'Release body',published_at:'2026-12-26T00:00:00Z'};
 function query(result: {data:any,error:any}){
  const q:any={};
- for(const m of ['select','order','limit','eq','gt']) q[m]=jest.fn(()=>q);
- q.single=jest.fn(async()=>result);
+ for(const m of ['select','order','limit','eq','gt','overrideTypes']) q[m]=jest.fn(()=>q);
+ q.single=jest.fn(()=>q);
  q.then=(resolve:any,reject:any)=>Promise.resolve(result).then(resolve,reject);
  return q;
 }
