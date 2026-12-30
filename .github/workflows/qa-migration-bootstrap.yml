@@ -1,0 +1,26 @@
+name: Migration bootstrap (offline disposable Supabase)
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/qa-migration-bootstrap.yml'
+      - 'scripts/migration-bootstrap-proof-local/**'
+      - 'supabase/migrations/**'
+permissions:
+  contents: read
+concurrency:
+  group: qa-migration-bootstrap-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  bootstrap:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.79.0
+      - name: Replay ordered migrations on disconnected disposable database
+        run: CHECKOUT="$PWD" bash scripts/migration-bootstrap-proof-local/run.sh

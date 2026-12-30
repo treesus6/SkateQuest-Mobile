@@ -1,0 +1,5 @@
+# Offline migration bootstrap proof (review only)
+
+Purpose: run the entire repository migration SQL in lexicographic timestamp order on a fresh disposable Supabase Postgres initialized with stock Auth/Storage schemas. No project linking, hosted database, seed data, or service secrets. After stock local stack startup the DB container is disconnected from every Docker network; SQL runs solely through docker exec via loopback. First failed SQL file is a hard failure (not suppressed). No production ledger changes.
+
+This is a psql replay of migration files, not the Supabase CLI ledger or remote deployment proof. It checks initial dependencies and order on the exact PR tree; it does not certify semantic compatibility for other databases or installed clients. If the oldest historical migration already fails, report that first failure rather than modifying applied SQL or claiming downstream migrations were reached. Do not run against a linked project. The workflow is PR-only with read permissions.
