@@ -1,4 +1,3 @@
-import * as Linking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
 import { Platform } from 'react-native';
 import { supabase } from './supabase';
@@ -34,12 +33,4 @@ export async function signInWithGoogle(_returnTo = '/') {
 
   const exchange = await supabase.auth.exchangeCodeForSession(code);
   return { data: exchange.data, error: exchange.error };
-}
-
-// Handle the OAuth callback delivered through the app's custom URL scheme.
-export async function exchangeGoogleAuthCallback(url: string) {
-  const parsed = Linking.parse(url);
-  const code = typeof parsed.queryParams?.code === 'string' ? parsed.queryParams.code : null;
-  if (!code) return { data: null, error: new Error('Google sign-in did not return an authorization code.') };
-  return supabase.auth.exchangeCodeForSession(code);
 }
