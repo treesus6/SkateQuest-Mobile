@@ -57,6 +57,7 @@ describe('database migration contract', () => {
       '20261230090000_repair_changelogs_and_charity_stats.sql',
       '20261230120000_tighten_blocked_users_reported_content_rls.sql',
       '20261230090000_challenge_identity_auth_fk.sql',
+      '20261230090100_challenge_identity_auth_fk.sql',
     ];
     for (const [name, digest] of applied) {
       expect(migrations).toContain(name);
