@@ -27,7 +27,7 @@ describe('live activity session backend contract', () => {
     expect(migration).toContain('trick_count integer not null default 0');
     expect(migration).toContain('xp_awarded integer not null default 0');
     expect(migration).toContain("status text not null default 'active'");
-    expect(migration).toContain("check (status in ('active', 'completed'))");
+    expect(migration).toContain("check (status in ('active', 'completed', 'cancelled'))");
   });
 
   it('enables RLS with owner-only reads and no direct writes', () => {

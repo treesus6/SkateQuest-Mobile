@@ -1,7 +1,8 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { View, Text, TouchableOpacity, Alert, ScrollView, Linking, Image } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Mapbox from '@rnmapbox/maps';
+import { useFocusEffect } from 'expo-router';
 import * as Location from 'expo-location';
 import { useNavigation } from '../lib/useNavigation';
 import { NativeStackNavigationProp } from '../lib/useNavigation';
@@ -67,6 +68,7 @@ export default function MapScreen() {
   const regionDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastCoordsRef = useRef<{ lat: number; lng: number } | null>(null);
   const wasConnectedRef = useRef(isConnected);
+  const latestLoadIdRef = useRef(0);
   const [spots, setSpots] = useState<SkateSpot[]>([]);
   const [shops, setShops] = useState<Shop[]>([]);
   const [loading, setLoading] = useState(true);
@@ -207,7 +209,9 @@ export default function MapScreen() {
     }
   };
 
-  const loadSpots = async (lat: number, lng: number) => {
+  const loadSpots = useCallback(async (lat: number, lng: number) => {
+    const loadId = ++latestLoadIdRef.current;
+    const isLatest = () => loadId === latestLoadIdRef.current;
     lastCoordsRef.current = { lat, lng };
     const cacheKey = `spots_nearby_${lat.toFixed(2)}_${lng.toFixed(2)}`;
     const shopCacheKey = `shops_nearby_${lat.toFixed(2)}_${lng.toFixed(2)}`;
@@ -220,6 +224,7 @@ export default function MapScreen() {
           PersistentCache.get<SkateSpot[]>(cacheKey, STALE_WINDOW),
           PersistentCache.get<Shop[]>(shopCacheKey, STALE_WINDOW),
         ]);
+        if (!isLatest()) return;
         if (cachedSpots) {
           setSpots(cachedSpots.data);
           setSpotsSource('cached');
@@ -239,8 +244,10 @@ export default function MapScreen() {
         spotsService.getNearby(lat, lng, SEARCH_RADIUS_KM * 1000),
         shopsService.getNearby(lat, lng, SEARCH_RADIUS_KM).catch(() => ({ data: [], error: null })),
       ]);
+      if (!isLatest()) return;
       if (error) {
         const cached = await PersistentCache.get<SkateSpot[]>(cacheKey, STALE_WINDOW);
+        if (!isLatest()) return;
         if (cached) {
           setSpots(cached.data);
           setSpotsSource('cached');
@@ -260,14 +267,17 @@ export default function MapScreen() {
         await PersistentCache.set(cacheKey, spotsData, CACHE_TTL);
       }
 
+      if (!isLatest()) return;
       const shopsData = (shopsResult.data || []) as Shop[];
       setShops(shopsData);
       await PersistentCache.set(shopCacheKey, shopsData, CACHE_TTL);
     } catch (error) {
+      if (!isLatest()) return;
       const [cachedSpots, cachedShops] = await Promise.all([
         PersistentCache.get<SkateSpot[]>(cacheKey, STALE_WINDOW),
         PersistentCache.get<Shop[]>(shopCacheKey, STALE_WINDOW),
       ]);
+      if (!isLatest()) return;
       if (cachedSpots) {
         setSpots(cachedSpots.data);
         setSpotsSource('cached');
@@ -280,9 +290,17 @@ export default function MapScreen() {
         Logger.error('Error loading spots:', error);
       }
     } finally {
-      setLoading(false);
+      if (isLatest()) setLoading(false);
     }
-  };
+  }, [isConnected]);
+
+  useFocusEffect(useCallback(() => {
+    // The tab stays mounted under Add Spot. Refresh the last requested area
+    // when returning, without moving the camera or requesting GPS again.
+    // On first focus, GPS owns the initial request.
+    const coords = lastCoordsRef.current;
+    if (coords) void loadSpots(coords.lat, coords.lng);
+  }, [loadSpots]));
 
   const retryLoadSpots = () => {
     setSpotsLoadError(null);
