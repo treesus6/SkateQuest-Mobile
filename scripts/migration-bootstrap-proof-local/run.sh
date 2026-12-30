@@ -14,7 +14,10 @@ trap cleanup EXIT
 cd "$tmp"
 supabase init
 test ! -e supabase/.temp/project-ref
-supabase start
+# Avoid printing ephemeral local keys into public CI logs.
+if ! supabase start > "$tmp/start.log" 2>&1; then
+  echo 'Stock local Supabase startup failed before migration replay'; exit 2
+fi
 # Use only the single freshly started local Supabase database, no host DB access.
 mapfile -t dbs < <(docker ps --filter 'name=^/supabase_db_' --format '{{.ID}}')
 test "${#dbs[@]}" = 1
@@ -39,6 +42,36 @@ psql_local() {
 # Confirm stock local auth/storage schemas exist, and no repository migration already ran.
 psql_local -At -c "select to_regclass('auth.users'),to_regclass('storage.objects');"
 test "$(psql_local -At -c "select to_regclass('public.profiles') is null")" = t
+mode="${BOOTSTRAP_MODE:-stock}"
+case "$mode" in
+  stock) echo 'Stock initial schema, no historical baseline';;
+  historical)
+    echo 'HISTORICAL BASELINE e311e8bb3047ef3eeb48b206577fbb334ce17cd2 (disposable only)'
+    baseline="$CHECKOUT/scripts/migration-bootstrap-proof-local/historical-2025-schema.sql"
+    test "$(git hash-object "$baseline")" = a146223727bcddaae73f2345593d98fa21b828d4
+    if ! psql_local --single-transaction -f - < "$baseline"; then
+      echo 'HISTORICAL BASELINE FAILED before repository migration replay'; exit 1
+    fi
+    test "$(psql_local -At -c "select to_regclass('public.skate_spots') is not null")" = t
+    test "$(psql_local -At -c "select count(*) from public.skate_spots")" = 0
+    echo 'PASS exact historical baseline creates skate_spots; no spot rows'
+    # Prove the flattened timestamp aliases are actually comments, not equivalent executable SQL.
+    test "$(git hash-object "$CHECKOUT/supabase/migrations/20260531070045_001_add_sponsor_fields.sql")" = b15c90bd911518f062e22f27ac25b59698357b05
+    test "$(git hash-object "$CHECKOUT/supabase/migrations/20260531070049_002_create_nearby_spots_function.sql")" = 74393f1a3cc736cc114b3471f9f0f5827b059475
+    no_sponsor="select count(*) from information_schema.columns where table_schema='public' and table_name='skate_spots' and column_name in ('sponsor_name','sponsor_url','sponsor_logo_url')"
+    no_nearby="select count(*) from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and p.proname='get_nearby_spots'"
+    test "$(psql_local -At -c "$no_sponsor")" = 0
+    test "$(psql_local -At -c "$no_nearby")" = 0
+    for alias in 20260531070045_001_add_sponsor_fields.sql 20260531070049_002_create_nearby_spots_function.sql; do
+      echo "ALIAS PROBE $alias"
+      psql_local --single-transaction -f - < "$CHECKOUT/supabase/migrations/$alias"
+    done
+    test "$(psql_local -At -c "$no_sponsor")" = 0
+    test "$(psql_local -At -c "$no_nearby")" = 0
+    echo 'PASS exact flattened aliases execute no sponsor DDL or nearby RPC creation'
+    ;;
+  *) echo 'Unknown bootstrap mode'; exit 2;;
+esac
 count=0
 while IFS= read -r -d '' migration; do
   name="$(basename "$migration")"
@@ -48,6 +81,19 @@ while IFS= read -r -d '' migration; do
     exit 1
   fi
   count=$((count + 1))
+  if [[ "$mode" = historical && "$name" = 001_add_sponsor_fields.sql ]]; then
+    test "$(psql_local -At -c "$no_sponsor")" = 3
+    echo 'PASS original 001 applies all three sponsor columns to historical table'
+  fi
+  if [[ "$mode" = historical && "$name" = 002_create_nearby_spots_function.sql ]]; then
+    # A PL/pgSQL definition can install successfully but fail when its query is planned.
+    # Call with an empty table and the exact integer overload; do not add fake columns.
+    echo 'HISTORICAL INVOCATION original 002 get_nearby_spots'
+    if ! psql_local -At -c 'select count(*) from public.get_nearby_spots(45.0::double precision,-122.0::double precision,50000::integer)'; then
+      echo 'HISTORICAL INVOCATION FAILED original 002; schema evolution is unresolved'
+      exit 1
+    fi
+  fi
 done < <(find "$CHECKOUT/supabase/migrations" -maxdepth 1 -type f -name '*.sql' -print0 | LC_ALL=C sort -z)
 test "$count" -gt 0
 printf 'PASS ordered SQL replay: %s migrations on fresh offline Supabase, no seed or remote ledger\n' "$count"

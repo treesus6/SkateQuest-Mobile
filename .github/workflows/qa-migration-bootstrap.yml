@@ -23,4 +23,4 @@ jobs:
         with:
           version: 2.79.0
       - name: Replay ordered migrations on disconnected disposable database
-        run: CHECKOUT="$PWD" bash scripts/migration-bootstrap-proof-local/run.sh
+        run: BOOTSTRAP_MODE=historical CHECKOUT="$PWD" bash scripts/migration-bootstrap-proof-local/run.sh
