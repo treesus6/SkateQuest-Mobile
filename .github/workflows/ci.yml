@@ -55,7 +55,14 @@ jobs:
         run: npx eslint . --max-warnings=0
 
       - name: Jest
-        run: npm test -- --runInBand
+        run: npm test -- --runInBand --coverage
+
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@v5
+        with:
+          files: ./coverage/lcov.info
+          fail_ci_if_error: false
+        
 
       - name: Expo Doctor
         # Pin the doctor so CI does not silently change validation rules between runs.
