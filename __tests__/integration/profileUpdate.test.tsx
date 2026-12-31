@@ -1,5 +1,5 @@
 import React from 'react';
-import { Alert } from 'react-native';
+import { Alert, Platform } from 'react-native';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import ProfileScreen from '../../screens/ProfileScreen';
 import { profilesService } from '../../lib/profilesService';
@@ -236,4 +236,29 @@ describe('ProfileScreen - Integration', () => {
     await render(<ProfileScreen />);
     expect(mockGetById).not.toHaveBeenCalled();
   });
+  it('confirms web sign-out, honors cancel, and calls auth only on acceptance', async () => {
+    setupProfileQuery();
+    (Alert.alert as jest.Mock).mockImplementation(() => {});
+    const originalOS = Platform.OS;
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'confirm');
+    const confirm = jest.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+    Object.defineProperty(globalThis, 'confirm', { configurable: true, value: confirm });
+    Platform.OS = 'web';
+    try {
+      const { getByText } = await render(<ProfileScreen />);
+      await waitFor(() => expect(getByText('Sign Out')).toBeTruthy());
+      fireEvent.press(getByText('Sign Out'));
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(mockSignOut).not.toHaveBeenCalled();
+      fireEvent.press(getByText('Sign Out'));
+      expect(confirm).toHaveBeenCalledTimes(2);
+      expect(mockSignOut).toHaveBeenCalledTimes(1);
+      expect(Alert.alert).not.toHaveBeenCalled();
+    } finally {
+      Platform.OS = originalOS;
+      if (descriptor) Object.defineProperty(globalThis, 'confirm', descriptor);
+      else Reflect.deleteProperty(globalThis, 'confirm');
+    }
+  });
+
 });
