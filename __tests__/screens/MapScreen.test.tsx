@@ -11,8 +11,10 @@ import { PersistentCache } from '../../lib/persistentCache';
 
 let mockIsConnected = true;
 let mockMapFocused = true;
+let mockHuntParams: {huntLat?:string;huntLng?:string} = {};
 
 jest.mock('expo-router', () => ({
+  useLocalSearchParams:()=>mockHuntParams,
   useFocusEffect: (callback: () => void | (() => void)) => {
     const { useEffect } = require('react');
     useEffect(() => (mockMapFocused ? callback() : undefined), [callback, mockMapFocused]);
@@ -96,6 +98,7 @@ beforeEach(async () => {
   jest.clearAllMocks();
   mockIsConnected = true;
   mockMapFocused = true;
+  mockHuntParams = {};
   await AsyncStorage.clear();
   (Location.requestForegroundPermissionsAsync as jest.Mock).mockResolvedValue({
     status: 'granted',
@@ -206,4 +209,13 @@ it('does not replace focused results if an earlier request completes last', asyn
 
   await act(async () => finishInitialRequest({ data: [], error: null }));
   expect(view.getByLabelText('Open Library Ledges')).toBeTruthy();
+});
+
+
+it('opens a coarse hunt search area without asking for or recentering on GPS',async()=>{
+  mockHuntParams={huntLat:'45.60',huntLng:'-122.76'};
+  const view=await render(<MapScreen/>);
+  await waitFor(()=>expect(getNearby).toHaveBeenCalledWith(45.6,-122.76,50000));
+  expect(Location.requestForegroundPermissionsAsync).not.toHaveBeenCalled();
+  await waitFor(()=>expect(view.getByText(/in hunt area/)).toBeTruthy());
 });

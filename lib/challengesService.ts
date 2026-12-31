@@ -52,13 +52,11 @@ export const challengesService = {
     }
   },
 
-  async getForSpot(spotId: string) {
+  async getForSpot(spotId: string, userId?: string) {
     try {
-      return await supabase
-        .from('challenges')
-        .select('*')
-        .eq('spot_id', spotId)
-        .order('created_at', { ascending: false });
+      let query = supabase.from('challenges').select('*').eq('spot_id',spotId);
+      query = userId ? query.or(`challenger_id.is.null,challenger_id.eq.${userId}`) : query.is('challenger_id',null);
+      return await query.order('created_at',{ascending:false});
     } catch (error) {
       Logger.error('challengesService.getForSpot failed', error);
       throw new ServiceError('Failed to fetch spot challenges', 'CHALLENGES_GET_SPOT_FAILED', error);

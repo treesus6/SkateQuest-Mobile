@@ -26,6 +26,7 @@ import { getCurrentLocation } from '../lib/currentLocation';
 import { supabase } from '../lib/supabase';
 import { pickVideo, uploadVideo } from '../lib/mediaUpload';
 import { useAuthStore } from '../stores/useAuthStore';
+import {getHuntLocation,parseVirtualHuntMarker,virtualSpotHuntService,HuntDifficulty} from '../lib/virtualSpotHuntService';
 
 const INK = '#07080B';
 const PAPER = '#F6F0E5';
@@ -74,6 +75,17 @@ export default function QRCodeScannerScreenVerified() {
       return;
     }
     setScanned(true);
+    const virtualToken=parseVirtualHuntMarker(data);
+    if(virtualToken){
+      const redeem=async(difficulty:HuntDifficulty)=>{
+        setProcessing(true);
+        try{await virtualSpotHuntService.redeem(virtualToken,await getHuntLocation(),difficulty);navigation.navigate('SpotHunts');}
+        catch(e){Alert.alert('Could not unlock marker',e instanceof Error?e.message:'Try again.',[{text:'Scan again',onPress:()=>setScanned(false)}]);}
+        finally{setProcessing(false);}
+      };
+      Alert.alert('Virtual skatepark marker','Choose a challenge you are comfortable attempting.',[{text:'Cancel',style:'cancel',onPress:()=>setScanned(false)},{text:'Starter',onPress:()=>void redeem('starter')},{text:'Advanced',onPress:()=>void redeem('advanced')}]);
+      return;
+    }
     setProcessing(true);
     try {
       const loc = await getCurrentLocation();

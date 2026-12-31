@@ -2,8 +2,10 @@ import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import MapScreen from '../../screens/MapScreen.web';
 import { spotsService } from '../../lib/spotsService';
+import {getBrowserLocation} from '../../lib/browserLocation';
+let mockHuntParams:{huntLat?:string;huntLng?:string}={};
 
-jest.mock('expo-router', () => ({ useRouter: () => ({ push: jest.fn() }) }));
+jest.mock('expo-router', () => ({ useRouter: () => ({ push: jest.fn() }),useLocalSearchParams:()=>mockHuntParams }));
 jest.mock('expo-constants', () => ({
   __esModule: true,
   default: { expoConfig: { extra: { mapboxAccessToken: 'test' } } },
@@ -71,6 +73,12 @@ it('loads the panned area without flying back, and resizes after layout changes'
     });
     expect(spotsService.getNearby).toHaveBeenLastCalledWith(46, -123, 50000);
     expect(map.flyTo).not.toHaveBeenCalled();
+    const locationCalls=(getBrowserLocation as jest.Mock).mock.calls.length;
+    mockHuntParams={huntLat:'45.60',huntLng:'-122.76'};
+    await act(async()=>tree?.update(<MapScreen/>));
+    expect(spotsService.getNearby).toHaveBeenLastCalledWith(45.6,-122.76,50000);
+    expect(map.flyTo).toHaveBeenCalledWith({center:[-122.76,45.6],zoom:12});
+    expect(getBrowserLocation).toHaveBeenCalledTimes(locationCalls);
     act(() => resized());
     expect(map.resize).toHaveBeenCalled();
     act(() => tree?.unmount());
@@ -84,6 +92,7 @@ it('loads the panned area without flying back, and resizes after layout changes'
       document: originalDocument,
       ResizeObserver: originalObserver,
     });
+    mockHuntParams={};
     jest.useRealTimers();
   }
 });

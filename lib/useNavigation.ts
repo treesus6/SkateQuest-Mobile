@@ -83,6 +83,7 @@ export const SCREEN_MAP: Record<string, string> = {
   TrickBingo: '/trick-bingo',
   SpotConquer: '/spot-conquer',
   SpotMissionRoutes: '/spot-mission-routes',
+  SpotHunts: '/spot-hunts',
   SeasonalPass: '/seasonal-pass',
   Streaks: '/streaks',
   WeatherSpots: '/weather-spots',

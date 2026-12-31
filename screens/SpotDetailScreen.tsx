@@ -140,7 +140,7 @@ const SpotDetailContent = memo(({ spotId, navigation }: any) => {
         spotData?.spot_conditions?.filter((c: any) => new Date(c.expires_at) > new Date()) || []
       );
 
-      const { data: challengesData } = await challengesService.getForSpot(spotId);
+      const { data: challengesData } = await challengesService.getForSpot(spotId,user?.id);
       setChallenges(challengesData || []);
 
       const { data: commentsData } = await supabase

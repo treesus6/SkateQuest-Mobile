@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -10,7 +10,8 @@ import {
 } from 'react-native';
 import Constants from 'expo-constants';
 import { Crosshair, Flame, MapPin, Plus, RotateCcw, TriangleAlert } from 'lucide-react-native';
-import { useRouter } from 'expo-router';
+import { useRouter,useLocalSearchParams } from 'expo-router';
+import {parseMapCoordinates} from '../lib/geoCoordinates';
 import { getBrowserLocation } from '../lib/browserLocation';
 import { spotsService } from '../lib/spotsService';
 import { Logger } from '../lib/logger';
@@ -31,6 +32,9 @@ const PORTAL_DIMENSION_LOGO =
 
 export default function MapScreen() {
   const router = useRouter();
+  const {huntLat,huntLng}=useLocalSearchParams<{huntLat?:string;huntLng?:string}>();
+  const huntPoint=useMemo(()=>parseMapCoordinates(huntLat,huntLng),[huntLat,huntLng]);
+  const [huntArea,setHuntArea]=useState(Boolean(huntPoint));
   const containerRef = useRef<any>(null);
   const mapRef = useRef<MapboxGLMap | null>(null);
   const markersRef = useRef<MapboxGLMarker[]>([]);
@@ -38,8 +42,8 @@ export default function MapScreen() {
   const moveReloadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [spots, setSpots] = useState<SkateSpot[]>([]);
   const [selectedSpot, setSelectedSpot] = useState<SkateSpot | null>(null);
-  const [center, setCenter] = useState<[number, number]>(NEUTRAL_CENTER);
-  const [hasRealCenter, setHasRealCenter] = useState(false);
+  const [center, setCenter] = useState<[number, number]>(huntPoint??NEUTRAL_CENTER);
+  const [hasRealCenter, setHasRealCenter] = useState(Boolean(huntPoint));
   const [loading, setLoading] = useState(true);
   const [locationLoading, setLocationLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -70,6 +74,7 @@ export default function MapScreen() {
 
   const locateUser = useCallback(async () => {
     setLocationLoading(true);
+    setHuntArea(false);
     setError(null);
     try {
       const location = await getBrowserLocation();
@@ -97,14 +102,18 @@ export default function MapScreen() {
   useEffect(() => {
     let active = true;
     const bootMapData = async () => {
-      await locateUser();
+      if(huntPoint){
+        setHuntArea(true);setHasRealCenter(true);setCenter(huntPoint);setError(null);
+        mapRef.current?.flyTo({center:huntPoint,zoom:12});
+        try{await loadSpots(huntPoint);}catch{if(active)setError('Could not load the hunt area. Try refreshing the map.');}
+      }else await locateUser();
       if (active) setLoading(false);
     };
     void bootMapData();
     return () => {
       active = false;
     };
-  }, [locateUser]);
+  }, [locateUser,huntPoint,loadSpots]);
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
@@ -291,13 +300,13 @@ export default function MapScreen() {
           </View>
           <Text style={s.sceneCount}>{hasRealCenter ? spots.length : '—'}</Text>
           <Text style={s.sceneLabel}>
-            {hasRealCenter ? 'REAL SPOTS NEARBY' : 'ENABLE GPS TO LOAD'}
+            {huntArea?'HUNT SEARCH AREA':hasRealCenter ? 'REAL SPOTS NEARBY' : 'ENABLE GPS TO LOAD'}
           </Text>
         </View>
 
         <View style={s.gpsChip}>
           <Crosshair color={INK} size={14} strokeWidth={3} />
-          <Text style={s.gpsChipText}>{hasRealCenter ? 'GPS LIVE' : 'GPS OFF'}</Text>
+          <Text style={s.gpsChipText}>{huntArea?'HUNT AREA':hasRealCenter ? 'GPS LIVE' : 'GPS OFF'}</Text>
         </View>
 
         {error ? (
@@ -311,6 +320,7 @@ export default function MapScreen() {
       </View>
 
       <View style={s.controlStack}>
+        <MapButton label="Spot hunts" onPress={()=>router.push('/spot-hunts' as never)} accent={ACID} icon={<MapPin color={INK} size={21} strokeWidth={2.8}/>}/>
         <MapButton
           label="Use my location"
           onPress={() => void locateUser()}

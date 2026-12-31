@@ -11,6 +11,7 @@ import { EmptyStates } from '../components/EmptyState';
 import RetryBanner from '../components/RetryBanner';
 import { Haptics } from '../lib/haptics';
 import { useNavigation } from '../lib/useNavigation';
+import RotatingProofPanel from '../components/RotatingProofPanel';
 
 const INK = '#07080B';
 const PAPER = '#F6F0E5';
@@ -186,6 +187,8 @@ export default function ChallengesScreen() {
             <View style={s.retryWrap}>
               <RetryBanner error={error} onRetry={refetch} loading={loading} />
             </View>
+
+            <RotatingProofPanel key={user?.id??'signed-out'}/>
 
             {challengeList.length > 0 ? (
               <View style={s.sectionHeader}>
