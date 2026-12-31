@@ -80,15 +80,30 @@ export default function HomeSceneScreen() {
   const intro = useRef(new Animated.Value(0)).current;
   const pulse = useRef(new Animated.Value(1)).current;
   const floatY = useRef(new Animated.Value(0)).current;
+  const loadSequence = useRef(0);
 
   const loadData = useCallback(async () => {
     if (!user?.id) return;
 
-    const [profileRes, liveRes, questRes, clipRes, bountyRes, mediaRes] = await Promise.all([
+    const requestId = ++loadSequence.current;
+    const isCurrent = () => requestId === loadSequence.current && useAuthStore.getState().user?.id === user.id;
+    // Treat live presence independently from unrelated Home cards. A stale
+    // successful poll must never restore peer locations after a newer failure.
+    const liveRequest = liveSkatingService.getActive(8)
+      .then(data => {
+        if (!isCurrent()) return;
+        setLiveError(false);
+        setCheckins(data);
+      })
+      .catch(error => {
+        if (!isCurrent()) return;
+        Logger.error('Home live skating feed failed', error);
+        setLiveError(true);
+        setCheckins([]);
+      });
+
+    const [profileRes, questRes, clipRes, bountyRes, mediaRes] = await Promise.all([
       profilesService.getById(user.id),
-      liveSkatingService.getActive(8)
-        .then(data => ({ data, error: null }))
-        .catch(error => ({ data: null, error })),
       supabase
         .from('daily_quests')
         .select('id,title,description,xp_reward,quest_type')
@@ -112,18 +127,11 @@ export default function HomeSceneScreen() {
         .select('id,url,thumbnail_url,type,caption,created_at')
         .order('created_at', { ascending: false })
         .limit(12),
+      liveRequest,
     ]);
 
-    if (useAuthStore.getState().user?.id !== user.id) return;
+    if (!isCurrent()) return;
     if (profileRes.data) setProfile(profileRes.data as HomeProfile);
-    if (liveRes.error) {
-      Logger.error('Home live skating feed failed', liveRes.error);
-      setLiveError(true);
-      setCheckins([]);
-    } else {
-      setLiveError(false);
-      setCheckins(liveRes.data ?? []);
-    }
     setQuests(questRes.data ?? []);
     setClips(clipRes.data ?? []);
     setBounties(bountyRes.data ?? []);
@@ -160,6 +168,7 @@ export default function HomeSceneScreen() {
 
     const timer = setInterval(() => void loadData(), 30000);
     return () => {
+      ++loadSequence.current;
       clearInterval(timer);
       pulseAnimation.stop();
       floatAnimation.stop();
