@@ -242,9 +242,12 @@ def login(account):
     enter('Password',account['password'],'password',scroll=True)
     dismiss_keyboard_if_visible('auth')
     tap('Sign In',kind='action',scroll=True)
+    # The navigation stack may preserve Profile after a real sign-out/login.
+    # Select the actual Home tab before checking the account-specific greeting.
     wait('HOME',kind='action',attempts=24)
+    tap('HOME',kind='action',attempts=24)
     wait('Yo, @'+account['username'],attempts=24)
-    checkpoint('signed-in-home')
+    checkpoint('signed-in-home-'+account['username'])
 
 def labels(n):
     return [(n.get(attr) or '').strip() for attr in ('text','content-desc','hint')]
@@ -374,8 +377,9 @@ def main():
 try:
     main()
 except Exception:
-    try: readback('diagnostic')
-    except Exception as err: print('Diagnostic readback unavailable:',type(err).__name__,file=sys.stderr)
+    # The shared notification fixture accepts only seed/marked/switched.
+    # Do not overwrite completed readback evidence or falsely label a failed stage.
+    print('Native proof incomplete; preserving completed readbacks and terminal evidence.',file=sys.stderr)
     raise
 finally:
     try:
