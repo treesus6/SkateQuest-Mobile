@@ -46,11 +46,11 @@ const url=c.storage.from('skatetv-clips').getPublicUrl(path).data.publicUrl;cons
 fails('other cannot submit owned challenge',await rpc(other,'submit_challenge_proof',{p_challenge_id:challenge,p_media_id:media.id}));
 const proof=must('proof submitted',await rpc(c,'submit_challenge_proof',{p_challenge_id:challenge,p_media_id:media.id}));assert.equal(proof.status,'PENDING');
 assert.equal(must('no early stamp completion',await rpc(c,'list_virtual_spot_hunts'))[0].completed,false);
-assert.equal(must('community can now read judging criteria',await other.from('challenges').select('id').eq('id',challenge)).length,1);
+const criteria=must('community can now read judging criteria',await other.from('challenges').select('id,description').eq('id',challenge).single());assert.match(criteria.description,/Required location: Pier Park Skate Park/);
 const judges=[two];for(let j=0;j<9;j++)judges.push(await actor(`judge${j}`));let last;
 for(const judge of judges){const client=await login(judge);last=must('real judge vote',await rpc(client,'judge_challenge_submission',{p_submission_id:proof.submission_id,p_vote:'STOMPED'}));}
 assert.equal(last.status,'APPROVED');assert.equal(last.challenge_reward,125);
-const recap=must('recap own Auth identity',await rpc(relog,'get_skate_passport_recap',{p_year:Number(day.slice(0,4))}));assert.equal(recap.hunt_stamps,1);assert.equal(recap.hunt_proofs,1);assert.equal(recap.sessions,3);assert.equal(recap.active_minutes,180);assert.equal(recap.mapped_spots,3);assert.equal(recap.verified_proofs,1);
+const recap=must('recap own Auth identity',await rpc(relog,'get_skate_passport_recap',{p_year:Number(day.slice(0,4))}));assert.equal(recap.hunt_stamps,1);assert.equal(recap.hunt_proofs,1);assert.equal(recap.sessions,3);assert.equal(recap.active_minutes,180);assert.equal(recap.mapped_spots,3);assert.equal(recap.verified_proofs,1);assert.equal(recap.distinct_tricks,2);
 const otherRecap=must('other recap isolated',await rpc(other,'get_skate_passport_recap',{p_year:Number(day.slice(0,4))}));assert.equal(otherRecap.hunt_stamps,0);assert.equal(otherRecap.sessions,0);
 const cards=must('rotating skill cards',await rpc(relog,'list_rotating_proof_challenges'));assert.equal(cards.length,3);const slot=cards[0].id;
 const started=must('start actual skill challenge',await rpc(relog,'start_rotating_proof_challenge',{p_slot_id:slot}));assert.equal(must('repeat slot stable',await rpc(relog,'start_rotating_proof_challenge',{p_slot_id:slot})).challenge_id,started.challenge_id);fails('other cannot start owner slot',await rpc(other,'start_rotating_proof_challenge',{p_slot_id:slot}));

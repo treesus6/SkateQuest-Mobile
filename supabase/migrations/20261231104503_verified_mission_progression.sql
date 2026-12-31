@@ -70,6 +70,28 @@ insert into private.progression_catalog(key,cadence,slot,title,description,rule,
  ('weekly-variety-five','weekly',3,'Trick Portfolio','Get five different tricks community-verified this week.','trick_variety',5,250,2,'trick-bingo'),
  ('weekly-crew-judge','weekly',3,'Crew Battle Judge','Cast a recorded vote on two different crew battles this week.','crew_judging',2,80,0,'crew-battles');
 
+-- Approved line names are evidence containers, not automatically distinct tricks.
+-- Known curated lines map to their explicit constituent tricks; single tricks
+-- must be canonical dictionary names or supported starter/stance variants.
+create or replace function private.canonical_proof_tricks(p_label text)
+returns setof text language sql stable security definer set search_path='' as $$
+ with normalized as (select lower(btrim(p_label)) as label), mapped as (
+  select case label
+    when 'ollie line' then array['ollie'] when 'ollie consistency' then array['ollie']
+    when 'manual line' then array['manual'] when 'tre flip (360 flip)' then array['tre flip']
+    when '360 flip' then array['tre flip'] when 'ollie + manual line' then array['ollie','manual']
+    when 'kickturn + tic-tac line' then array['kickturn','tic-tac']
+    when 'shove-it + manual line' then array['shove-it','manual']
+    when 'kickflip + 180 line' then array['kickflip']
+    when 'regular + switch ollie line' then array['ollie','switch ollie']
+    when 'ollie + shove-it line' then array['ollie','shove-it']
+    else case when label in ('kickturn','tic-tac','revert','fakie ollie','switch ollie','fakie shove-it','rock to fakie')
+      or exists(select 1 from public.trick_dictionary td where lower(btrim(td.name))=label)
+      then array[label] else array[]::text[] end end as keys from normalized
+ ) select distinct unnest(keys) from mapped;
+$$;
+revoke all on function private.canonical_proof_tricks(text) from public,anon,authenticated;
+
 create or replace function private.progression_progress(p private.progression_assignments)
 returns integer language plpgsql stable security definer set search_path='' as $$
 declare v int:=0;
@@ -102,7 +124,7 @@ begin
      and bs.reviewed_at>=p.evidence_from and bs.reviewed_at<p.expires_at and bs.reviewed_at<=now()
      and lower(btrim(bs.trick_name)) not in ('','any','trick')
   ), unique_proof as (select video_url,min(trick) trick from proof where nullif(btrim(video_url),'') is not null group by video_url)
-  select case p.rule when 'verified_tricks' then count(*)::int else count(distinct trick)::int end into v from unique_proof;
+  select case p.rule when 'verified_tricks' then (select count(*)::int from unique_proof) else (select count(distinct k)::int from unique_proof up cross join lateral private.canonical_proof_tricks(up.trick) k) end into v;
  elsif p.rule='routes' then
   select count(*)::int into v from public.spot_mission_routes r
   where r.user_id=p.user_id and r.status='completed' and r.started_at>=p.evidence_from

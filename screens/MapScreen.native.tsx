@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { View, Text, TouchableOpacity, Alert, ScrollView, Linking, Image } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Mapbox from '@rnmapbox/maps';
-import { useFocusEffect,useLocalSearchParams } from 'expo-router';
+import { useFocusEffect,useLocalSearchParams,useRouter } from 'expo-router';
 import * as Location from 'expo-location';
 import { useNavigation } from '../lib/useNavigation';
 import { NativeStackNavigationProp } from '../lib/useNavigation';
@@ -60,9 +60,11 @@ const CONDITION_LABELS: Record<string, string> = {
 
 export default function MapScreen() {
   const navigation = useNavigation<NavigationProp>();
+  const router=useRouter();
   const {huntLat,huntLng}=useLocalSearchParams<{huntLat?:string;huntLng?:string}>();
   const huntPoint=useMemo(()=>parseMapCoordinates(huntLat,huntLng),[huntLat,huntLng]);
   const huntAreaRef=useRef(Boolean(huntPoint));
+  const handledHuntRef=useRef<string|null>(null);
   const [huntArea,setHuntArea]=useState(Boolean(huntPoint));
   const { user } = useAuthStore();
   const isConnected = useNetworkStore(state => state.isConnected);
@@ -300,7 +302,8 @@ export default function MapScreen() {
   }, [isConnected]);
 
   useEffect(()=>{
-    if(!huntPoint)return;
+    if(!huntPoint){handledHuntRef.current=null;return;}
+    const key=huntPoint.join(',');if(handledHuntRef.current===key)return;handledHuntRef.current=key;
     huntAreaRef.current=true;setHuntArea(true);setLocationDenied(false);setCenterCoordinates(huntPoint);
     cameraRef.current?.setCamera({centerCoordinate:huntPoint,zoomLevel:12,animationDuration:700});
     void loadSpots(huntPoint[1],huntPoint[0]);
@@ -337,7 +340,7 @@ export default function MapScreen() {
   };
 
   const goToUserLocation = () => {
-    huntAreaRef.current=false;setHuntArea(false);
+    huntAreaRef.current=false;setHuntArea(false);if(huntPoint)router.setParams({huntLat:'',huntLng:''});
     if (!userLocation) {void requestLocationPermission();return;}
     if (userLocation && cameraRef.current) {
       cameraRef.current.setCamera({

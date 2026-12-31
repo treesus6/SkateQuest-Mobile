@@ -5,7 +5,7 @@ import { spotsService } from '../../lib/spotsService';
 import {getBrowserLocation} from '../../lib/browserLocation';
 let mockHuntParams:{huntLat?:string;huntLng?:string}={};
 
-jest.mock('expo-router', () => ({ useRouter: () => ({ push: jest.fn() }),useLocalSearchParams:()=>mockHuntParams }));
+jest.mock('expo-router', () => ({ useRouter: () => ({ push: jest.fn(),setParams:jest.fn() }),useLocalSearchParams:()=>mockHuntParams }));
 jest.mock('expo-constants', () => ({
   __esModule: true,
   default: { expoConfig: { extra: { mapboxAccessToken: 'test' } } },
@@ -73,12 +73,28 @@ it('loads the panned area without flying back, and resizes after layout changes'
     });
     expect(spotsService.getNearby).toHaveBeenLastCalledWith(46, -123, 50000);
     expect(map.flyTo).not.toHaveBeenCalled();
+    let lateSuccess!: (value:unknown)=>void;
+    (getBrowserLocation as jest.Mock).mockReturnValueOnce(new Promise(resolve=>lateSuccess=resolve));
+    act(()=>tree?.root.findByProps({label:'Use my location'}).props.onPress());
     const locationCalls=(getBrowserLocation as jest.Mock).mock.calls.length;
     mockHuntParams={huntLat:'45.60',huntLng:'-122.76'};
     await act(async()=>tree?.update(<MapScreen/>));
     expect(spotsService.getNearby).toHaveBeenLastCalledWith(45.6,-122.76,50000);
     expect(map.flyTo).toHaveBeenCalledWith({center:[-122.76,45.6],zoom:12});
     expect(getBrowserLocation).toHaveBeenCalledTimes(locationCalls);
+    map.flyTo.mockClear();
+    await act(async()=>lateSuccess({latitude:31,longitude:-100}));
+    expect(map.flyTo).not.toHaveBeenCalled();
+    expect(spotsService.getNearby).toHaveBeenLastCalledWith(45.6,-122.76,50000);
+    let lateFailure!: (e:Error)=>void;
+    (getBrowserLocation as jest.Mock).mockReturnValueOnce(new Promise((_,reject)=>lateFailure=reject));
+    act(()=>tree?.root.findByProps({label:'Use my location'}).props.onPress());
+    mockHuntParams={huntLat:'45.55',huntLng:'-122.53'};
+    await act(async()=>tree?.update(<MapScreen/>));
+    await act(async()=>lateFailure(new Error('Late GPS failure')));
+    expect(spotsService.getNearby).toHaveBeenLastCalledWith(45.55,-122.53,50000);
+    expect(tree?.root.findAllByProps({children:'Late GPS failure'})).toHaveLength(0);
+
     act(() => resized());
     expect(map.resize).toHaveBeenCalled();
     act(() => tree?.unmount());

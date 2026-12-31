@@ -17,3 +17,6 @@ alter table public.crew_territory_claims enable row level security;
 revoke all on public.skate_activity_sessions,public.bingo_cell_submissions,public.spot_mission_routes,public.crew_battles,public.crew_battle_votes,public.crew_territory_claims from anon,authenticated;
 grant all on public.skate_activity_sessions,public.bingo_cell_submissions,public.spot_mission_routes,public.crew_battles,public.crew_battle_votes,public.crew_territory_claims to service_role;
 insert into public.skate_spots(id,name,latitude,longitude,spot_type,status,bust_risk) values ('07872426-2599-4d26-8f54-9ef77d68f541','Pier Park Skate Park',45.6031142,-122.7604865,'PARK','active','LOW');
+
+create table public.trick_dictionary(id uuid primary key default gen_random_uuid(),name text not null);
+insert into public.trick_dictionary(name) values('Ollie'),('Manual'),('Kickflip'),('Shove-it'),('Tre Flip'),('Tre Flip (360 Flip)');

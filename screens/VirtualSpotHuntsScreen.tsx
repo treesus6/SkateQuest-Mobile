@@ -24,6 +24,10 @@ import Logger from '../lib/logger';
 
 export default function VirtualSpotHuntsScreen() {
   const user = useAuthStore(state => state.user?.id);
+  return <VirtualSpotHuntsContent key={user ?? 'signed-out'} user={user} />;
+}
+
+function VirtualSpotHuntsContent({user}: {user?:string}) {
   const navigation = useNavigation();
   const [hunts, setHunts] = useState<VirtualHunt[]>([]);
   const [loading, setLoading] = useState(false);
@@ -47,7 +51,7 @@ export default function VirtualSpotHuntsScreen() {
     try {
       const result = await virtualSpotHuntService.list();
       if (seq === sequence.current && current.current === user) setHunts(result);
-    } catch (e) {
+    } catch {
       if (seq === sequence.current && current.current === user) {
         setHunts([]);
         setError('Could not load the spot hunts. Try again.');
