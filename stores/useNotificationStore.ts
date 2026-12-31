@@ -71,13 +71,17 @@ export const useNotificationStore = create<NotificationStoreState>((set, get) =>
     },
 
     addNotification: (notification: Notification) => {
-      if (!get().accountId || notification.user_id !== get().accountId) return;
+      const { accountId, loading } = get();
+      if (!accountId || notification.user_id !== accountId) return;
       const current = get().notifications;
       if (current.some(row => row.id === notification.id)) return;
       set({
         notifications: [notification, ...current],
         unreadCount: get().unreadCount + (notification.read === true ? 0 : 1),
       });
+      // The prior snapshot may predate this committed insert. Supersede it
+      // with a fresh list/count rather than losing the event or double-counting.
+      if (loading) void get().refreshNotifications(accountId).catch(() => {});
     },
 
     markAsRead: async (notificationId: string) => {
@@ -87,11 +91,14 @@ export const useNotificationStore = create<NotificationStoreState>((set, get) =>
       try {
         await notificationsService.markAsRead(notificationId);
         if (!isCurrent(accountId, epoch)) return;
+        // Do not let an older list/count response overwrite a confirmed mutation.
+        refreshSequence++;
         const current = get().notifications;
         const wasUnread = current.some(n => n.id === notificationId && n.read !== true);
         const updated = current.map(n => n.id === notificationId ? { ...n, read: true } : n);
         set({
           notifications: updated,
+          loading: false,
           unreadCount: Math.max(0, get().unreadCount - (wasUnread ? 1 : 0)),
         });
         Logger.info('Notification marked as read', { notificationId });
@@ -107,15 +114,11 @@ export const useNotificationStore = create<NotificationStoreState>((set, get) =>
       try {
         await notificationsService.markAllAsRead(userId);
         if (!isCurrent(userId, epoch)) return;
-        const updated = get().notifications.map(n => ({
-          ...n,
-          read: true,
-        }));
-        set({
-          notifications: updated,
-          unreadCount: 0,
-        });
-        Logger.info('All notifications marked as read', { userId });
+        // The UPDATE's database snapshot cannot include later INSERTs. Re-read
+        // the authoritative inbox instead of guessing that every row is read.
+        await get().refreshNotifications(userId);
+        if (!isCurrent(userId, epoch)) return;
+        Logger.info('Notification mark-all refreshed', { userId });
       } catch (error) {
         Logger.error('Failed to mark all notifications as read', error);
         throw error;
@@ -128,11 +131,14 @@ export const useNotificationStore = create<NotificationStoreState>((set, get) =>
       try {
         await notificationsService.deleteNotification(notificationId, userId);
         if (!isCurrent(userId, epoch)) return;
+        // Do not let an older list/count response overwrite a confirmed mutation.
+        refreshSequence++;
         const current = get().notifications;
         const wasUnread = current.some(n => n.id === notificationId && n.user_id === userId && n.read !== true);
         const updated = current.filter(n => n.id !== notificationId || n.user_id !== userId);
         set({
           notifications: updated,
+          loading: false,
           unreadCount: Math.max(0, get().unreadCount - (wasUnread ? 1 : 0)),
         });
         Logger.info('Notification deleted', { notificationId });

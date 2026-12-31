@@ -25,6 +25,8 @@ it('leaves state intact on server failure', async () => {
 });
 it('marks all loaded notifications read after backend success', async () => {
   jest.spyOn(notificationsService, 'markAllAsRead').mockResolvedValue(undefined);
+  jest.spyOn(notificationsService, 'getNotifications').mockResolvedValue([make('unread', true), make('read', true)]);
+  jest.spyOn(notificationsService, 'getUnreadCount').mockResolvedValue(0);
   await useNotificationStore.getState().markAllAsRead('owner');
   expect(useNotificationStore.getState().notifications.every(n => n.read === true)).toBe(true);
   expect(useNotificationStore.getState().unreadCount).toBe(0);
@@ -118,4 +120,68 @@ it('rejects the previous session count even when the same account signs in again
   await old;
   expect(useNotificationStore.getState().notifications.map(row => row.id)).toEqual(['fresh']);
   expect(useNotificationStore.getState().unreadCount).toBe(0);
+});
+
+it('preserves an unread notification delivered after the mark-all database update but before its response', async () => {
+  let finish!: () => void;
+  jest.spyOn(notificationsService, 'markAllAsRead').mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  const operation = useNotificationStore.getState().markAllAsRead('owner');
+  jest.spyOn(notificationsService, 'getNotifications').mockResolvedValue([make('new-arrival', false), make('unread', true), make('read', true)]);
+  jest.spyOn(notificationsService, 'getUnreadCount').mockResolvedValue(1);
+  // Represents INSERT committed after the earlier UPDATE's database snapshot.
+  useNotificationStore.getState().addNotification(make('new-arrival', false));
+  finish();
+  await operation;
+  expect(useNotificationStore.getState().notifications.find(row => row.id === 'new-arrival')?.read).toBe(false);
+  expect(useNotificationStore.getState().unreadCount).toBe(1);
+});
+
+it('does not reinstate stale unread state from a same-account refresh after successful read mutation', async () => {
+  let finish!: (value: number) => void;
+  jest.spyOn(notificationsService, 'getNotifications').mockResolvedValue([make('unread', null), make('read', true)]);
+  jest.spyOn(notificationsService, 'getUnreadCount').mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  jest.spyOn(notificationsService, 'markAsRead').mockResolvedValue(undefined);
+  const refresh = useNotificationStore.getState().refreshNotifications('owner');
+  await Promise.resolve();
+  await useNotificationStore.getState().markAsRead('unread');
+  finish(1);
+  await refresh;
+  expect(useNotificationStore.getState().notifications.find(row => row.id === 'unread')?.read).toBe(true);
+  expect(useNotificationStore.getState().unreadCount).toBe(0);
+});
+
+it('does not restore a successfully deleted notification from an older list response', async () => {
+  let finish!: (value: number) => void;
+  jest.spyOn(notificationsService, 'getNotifications').mockResolvedValue([make('unread', null), make('read', true)]);
+  jest.spyOn(notificationsService, 'getUnreadCount').mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  jest.spyOn(notificationsService, 'deleteNotification').mockResolvedValue(undefined);
+  const refresh = useNotificationStore.getState().refreshNotifications('owner');
+  await Promise.resolve();
+  await useNotificationStore.getState().deleteNotification('unread', 'owner');
+  finish(1);
+  await refresh;
+  expect(useNotificationStore.getState().notifications.map(row => row.id)).toEqual(['read']);
+  expect(useNotificationStore.getState().unreadCount).toBe(0);
+  expect(useNotificationStore.getState().loading).toBe(false);
+});
+
+it('reconciles an arriving notification while a previous snapshot is in flight', async () => {
+  let finish!: (value: number) => void;
+  jest.spyOn(notificationsService, 'getNotifications')
+    .mockResolvedValueOnce([make('unread', null), make('read', true)])
+    .mockResolvedValue([make('arrival', false), make('unread', null), make('read', true)]);
+  jest.spyOn(notificationsService, 'getUnreadCount')
+    .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+    .mockResolvedValue(2);
+  const refresh = useNotificationStore.getState().refreshNotifications('owner');
+  await Promise.resolve();
+  useNotificationStore.getState().addNotification(make('arrival', false));
+  finish(1);
+  await refresh;
+  // A newer refresh is scheduled by the event; let its list/count settle.
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(useNotificationStore.getState().notifications.map(row => row.id)).toEqual(['arrival', 'unread', 'read']);
+  expect(useNotificationStore.getState().unreadCount).toBe(2);
+  expect(useNotificationStore.getState().loading).toBe(false);
 });
