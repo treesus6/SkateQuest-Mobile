@@ -367,6 +367,21 @@ def main():
     wait('@sq_native_skater',scroll=True,attempts=30)
     wait('Out skating',attempts=15)
     checkpoint('peer-home-visible')
+    # Keep the same actual Home screen in the foreground while only the
+    # disposable API relation is unavailable, then wait for recovery.
+    local_presence_fault(True)
+    try:
+        wait('Live scene unavailable',scroll=True,attempts=45)
+        raw=ui()
+        assert '@sq_native_skater' not in raw, 'Home retained prior peer after failed poll'
+        evidence_xml('peer-home-feed-unavailable.xml',raw)
+        snap('peer-home-feed-unavailable')
+    finally:
+        local_presence_fault(False)
+    wait('@sq_native_skater',scroll=True,attempts=45)
+    wait('Out skating',attempts=15)
+    checkpoint('peer-home-feed-recovered')
+    readback('peer-visible')
     launch_foreground('live-check-in')
     wait('@sq_native_skater',scroll=True,attempts=24)
     wait('Out skating · location not shared',attempts=15)

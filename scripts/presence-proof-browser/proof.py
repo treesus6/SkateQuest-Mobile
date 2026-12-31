@@ -100,6 +100,45 @@ try:
         readback("started")
 
         b, peer = login(browser, STATE["peer"])
+        # Home-only concurrency regression: keep an actual older successful
+        # local REST response in flight, then fail a newer Home poll.
+        expect(peer.get_by_text("@sq_native_skater", exact=True)).to_be_visible(timeout=45000)
+        expect(peer.get_by_text("Out skating", exact=True)).to_be_visible()
+        snapshot(peer, "browser-home-peer-visible")
+        held, failed_home = [], []
+        home_pattern = API + "/rest/v1/live_checkins?*"
+        def hold_then_fail_home(route):
+            u = urlparse(route.request.url)
+            assert u.hostname == "127.0.0.1" and u.port == 54321
+            if not held:
+                response = route.fetch(timeout=10000)
+                assert response.ok, "Prior real REST response was not successful"
+                held.append((route, response))
+            else:
+                failed_home.append(u.path)
+                route.abort("failed")
+        peer.route(home_pattern, hold_then_fail_home)
+        expect(peer.get_by_text("Live scene unavailable", exact=True)).to_be_visible(timeout=95000)
+        assert held and failed_home, "Did not exercise both actual overlapping Home requests"
+        expect(peer.get_by_text("@sq_native_skater", exact=True)).to_have_count(0)
+        expect(peer.get_by_text("Out skating", exact=True)).to_have_count(0)
+        snapshot(peer, "browser-home-newer-failure")
+        with peer.expect_response(lambda res: "/rest/v1/live_checkins?" in res.url and res.ok, timeout=10000) as release:
+            held[0][0].fulfill(response=held[0][1])
+        assert release.value.finished() is None, 'Held REST response did not finish cleanly'
+        # Give the older fetch and React update time to settle on the real page.
+        # Assert it does not republish the already-cleared peer.
+        peer.wait_for_timeout(1500)
+        expect(peer.get_by_text("Live scene unavailable", exact=True)).to_be_visible()
+        expect(peer.get_by_text("@sq_native_skater", exact=True)).to_have_count(0)
+        expect(peer.get_by_text("Out skating", exact=True)).to_have_count(0)
+        snapshot(peer, "browser-home-stale-response-ignored")
+        readback("peer-visible")
+        peer.unroute(home_pattern, hold_then_fail_home)
+        expect(peer.get_by_text("@sq_native_skater", exact=True)).to_be_visible(timeout=45000)
+        expect(peer.get_by_text("Live scene unavailable", exact=True)).to_have_count(0)
+        snapshot(peer, "browser-home-periodic-recovery")
+
         live(peer)
         peer_visible(peer)
         snapshot(peer, "browser-peer-visible")

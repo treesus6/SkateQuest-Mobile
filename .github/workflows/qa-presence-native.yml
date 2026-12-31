@@ -19,7 +19,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 21a04aeeb8717ac231ca6d6f7c6898d72e42b88d
+          ref: 9e135400769b04f11b107c1b8b2a3c2a994c7e3b
           path: runtime
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -43,7 +43,7 @@ jobs:
           version: 2.79.0
       - name: Verify exact runtime and fixture, install dependencies
         run: |
-          test "$(git -C runtime rev-parse HEAD)" = 21a04aeeb8717ac231ca6d6f7c6898d72e42b88d
+          test "$(git -C runtime rev-parse HEAD)" = 9e135400769b04f11b107c1b8b2a3c2a994c7e3b
           test "$(git -C qa-fixture rev-parse HEAD)" = 3b845f1a52cb27b83427c924473c5a126cc2e672
           (cd runtime && npm ci)
           npm install --global eas-cli
