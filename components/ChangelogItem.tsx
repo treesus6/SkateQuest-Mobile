@@ -19,16 +19,16 @@ function formatDate(dateStr: string | null) {
 
 export default function ChangelogItem({ version, title, releaseDate, description, features, bugFixes, knownIssues, isCritical, expanded, onToggle }: Props) {
   return (
-    <Card style={isCritical ? { ...styles.card, ...styles.criticalCard } : styles.card}>
+    <Card testID={`changelog-card-${version}`} style={isCritical ? { ...styles.card, ...styles.criticalCard } : styles.card}>
       <TouchableOpacity onPress={onToggle} activeOpacity={0.7} accessibilityRole="button" accessibilityState={{ expanded }}>
         <View className="flex-row items-start justify-between">
           <View className="flex-1 mr-3">
             <View className="flex-row items-center gap-2 flex-wrap">
-              <View style={styles.versionBadge} className="px-2 py-0.5 rounded-full">
+              <View testID={`changelog-version-${version}`} style={styles.versionBadge} className="px-2 py-0.5 rounded-full">
                 <Text style={styles.versionText} className="text-xs font-bold">v{version}</Text>
               </View>
               {isCritical && (
-                <View style={styles.criticalBadge} className="px-2 py-0.5 rounded-full flex-row items-center gap-1">
+                <View testID={`changelog-critical-${version}`} style={styles.criticalBadge} className="px-2 py-0.5 rounded-full flex-row items-center gap-1">
                   <AlertTriangle size={10} color="#FCA5A5" />
                   <Text style={styles.criticalText} className="text-xs font-bold">Critical</Text>
                 </View>

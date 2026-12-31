@@ -4,14 +4,15 @@ import { View, StyleSheet, ViewStyle } from 'react-native';
 interface CardProps {
   children: React.ReactNode;
   style?: ViewStyle;
+  testID?: string;
   className?: string;
   variant?: 'default' | 'glow' | 'gradient' | 'glass';
   accentColor?: string;
 }
 
-export default function Card({ children, style, className: _className, variant = 'default', accentColor = '#d2673d' }: CardProps) {
+export default function Card({ children, style, testID, className: _className, variant = 'default', accentColor = '#d2673d' }: CardProps) {
   return (
-    <View style={[
+    <View testID={testID} style={[
       s.base,
       variant === 'glow' && [s.glow, { shadowColor: accentColor }],
       variant === 'gradient' && s.gradient,

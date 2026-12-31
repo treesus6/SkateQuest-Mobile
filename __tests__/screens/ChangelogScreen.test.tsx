@@ -1,6 +1,5 @@
 import React from 'react';
 import { StyleSheet } from 'react-native';
-import Card from '../../components/ui/Card';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import ChangelogScreen from '../../screens/ChangelogScreen';
 import { changelogService } from '../../lib/changelogService';
@@ -82,7 +81,7 @@ it('keeps all canonical and structured card text readable on the fixed dark surf
   await waitFor(() => expect(view.getByText('Fixture release')).toBeTruthy());
   await fireEvent.press(view.getByText('Fixture release'));
   await waitFor(() => expect(view.getByText(/Actual release body\s+Additional release note/)).toBeTruthy());
-  const card = StyleSheet.flatten(view.UNSAFE_getByType(Card).props.style);
+  const card = StyleSheet.flatten(view.getByTestId('changelog-card-1.2.3').props.style);
   expect(card.backgroundColor).toBe('#0F1623');
   expect(card.padding).toBeGreaterThanOrEqual(12);
   expect(card.borderLeftWidth).toBeGreaterThan(1);
@@ -90,10 +89,10 @@ it('keeps all canonical and structured card text readable on the fixed dark surf
     const color = StyleSheet.flatten(view.getByText(label).props.style).color;
     expect(contrast(color, card.backgroundColor)).toBeGreaterThanOrEqual(4.5);
   }
-  for (const label of ['v1.2.3', 'Critical']) {
+  for (const [label, id] of [['v1.2.3', 'changelog-version-1.2.3'], ['Critical', 'changelog-critical-1.2.3']]) {
     const badge = view.getByText(label);
     const foreground = StyleSheet.flatten(badge.props.style).color;
-    const background = StyleSheet.flatten(badge.parent?.props.style).backgroundColor;
+    const background = StyleSheet.flatten(view.getByTestId(id).props.style).backgroundColor;
     expect(contrast(foreground, background)).toBeGreaterThanOrEqual(4.5);
   }
 });
