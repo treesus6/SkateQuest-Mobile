@@ -1,4 +1,6 @@
 import React from 'react';
+import { StyleSheet } from 'react-native';
+import Card from '../../components/ui/Card';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import ChangelogScreen from '../../screens/ChangelogScreen';
 import { changelogService } from '../../lib/changelogService';
@@ -55,4 +57,43 @@ it('retains the structured notes restored by the compatibility migration', async
   expect(view.getByText('• New feature')).toBeTruthy();
   expect(view.getByText('• Repair')).toBeTruthy();
   expect(view.getByText('• Known issue')).toBeTruthy();
+});
+
+// WCAG 2.2 normal-text contrast: compare actual rendered foreground styles
+// to the explicitly dark Card and badge surface, not only a palette constant.
+function contrast(foreground: unknown, background: unknown) {
+  const luminance = (hex: unknown) => {
+    if (typeof hex !== 'string' || !/^#[0-9a-f]{6}$/i.test(hex)) throw new Error('Expected explicit six-digit color');
+    const rgb = [1, 3, 5].map(offset => parseInt(hex.slice(offset, offset + 2), 16) / 255);
+    const [r, g, b] = rgb.map(channel => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const a = luminance(foreground);
+  const b = luminance(background);
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
+
+it('keeps all canonical and structured card text readable on the fixed dark surface', async () => {
+  jest.spyOn(changelogService, 'getMostRecentChangelogs').mockResolvedValue([{ ...fixture,
+    release_notes: 'Additional release note', features: ['New feature'],
+    bug_fixes: ['Repair'], known_issues: ['Known issue'], is_critical: true,
+  }]);
+  const view = await render(<ChangelogScreen />);
+  await waitFor(() => expect(view.getByText('Fixture release')).toBeTruthy());
+  await fireEvent.press(view.getByText('Fixture release'));
+  await waitFor(() => expect(view.getByText(/Actual release body\s+Additional release note/)).toBeTruthy());
+  const card = StyleSheet.flatten(view.UNSAFE_getByType(Card).props.style);
+  expect(card.backgroundColor).toBe('#0F1623');
+  expect(card.padding).toBeGreaterThanOrEqual(12);
+  expect(card.borderLeftWidth).toBeGreaterThan(1);
+  for (const label of ['Fixture release', /December 2[78], 2026/, /Actual release body\s+Additional release note/, 'New Features', 'Bug Fixes', 'Known Issues', '• New feature', '• Repair', '• Known issue']) {
+    const color = StyleSheet.flatten(view.getByText(label).props.style).color;
+    expect(contrast(color, card.backgroundColor)).toBeGreaterThanOrEqual(4.5);
+  }
+  for (const label of ['v1.2.3', 'Critical']) {
+    const badge = view.getByText(label);
+    const foreground = StyleSheet.flatten(badge.props.style).color;
+    const background = StyleSheet.flatten(badge.parent?.props.style).backgroundColor;
+    expect(contrast(foreground, background)).toBeGreaterThanOrEqual(4.5);
+  }
 });

@@ -64,7 +64,7 @@ export default function ChangelogScreen() {
           <BookOpen size={22} color="#D2673D" />
           <Text className="text-white text-[30px] font-black">Changelog</Text>
         </View>
-        <Text className="text-[#7B8493] text-sm mt-1">New features, fixes and known issues across SkateQuest releases.</Text>
+        <Text className="text-[#AAB6C8] text-sm mt-1">New features, fixes and known issues across SkateQuest releases.</Text>
 
       </View>
 
@@ -83,7 +83,7 @@ export default function ChangelogScreen() {
             <BookOpen size={28} color="#596271" />
           </View>
           <Text className="text-white text-lg font-black mt-4">No release notes yet</Text>
-          <Text className="text-[#697383] text-sm text-center mt-2">New SkateQuest releases will show here when they’re published.</Text>
+          <Text className="text-[#AAB6C8] text-sm text-center mt-2">New SkateQuest releases will show here when they’re published.</Text>
         </View>
       ) : (
         <FlatList
