@@ -1,6 +1,6 @@
 # Copy directory under scripts/challenge-proof-android in approved QA-only branch.
 # Exact QA branch push only; no Play upload or OTA publishing.
-name: Android structured changelog real-local QA
+name: Changelog Android and browser real-local QA
 on:
   push:
     branches: [qa/changelog-structured-native-20261231]
@@ -69,5 +69,59 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
       - name: Destroy only the disposable local project
+        if: always()
+        run: bash scripts/challenge-proof-android/prepare-local.sh stop
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CI: '1'
+      EXPO_NO_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.22.1'
+          cache: npm
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.79.0
+      - name: Install local browser and runtime dependencies
+        run: |
+          npm ci
+          python3 -m venv /tmp/skq-browser-env
+          /tmp/skq-browser-env/bin/pip install playwright==1.51.0
+          /tmp/skq-browser-env/bin/python -m playwright install chromium
+          command -v psql || { sudo apt-get update -qq && sudo apt-get install -y postgresql-client; }
+      - name: Start disposable Auth fixture
+        run: |
+          bash scripts/challenge-proof-android/prepare-local.sh init
+          bash scripts/challenge-proof-android/prepare-local.sh seed
+      - name: Export loopback-only web runtime and execute real browser checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$(cat /tmp/skq-proof-android-local.pointer)"
+          [[ "$dir" == /tmp/skq-proof-android-local-* && -d "$dir" ]]
+          source "$dir/local-status.env"
+          export API_URL DB_URL ANON_KEY SERVICE_ROLE_KEY
+          export CHECKOUT="$GITHUB_WORKSPACE" FIXTURE_STATE="$dir/fixture.json"
+          export FIXTURE_SCRIPT="$GITHUB_WORKSPACE/scripts/challenge-proof-android/fixture.mjs"
+          export EVIDENCE_DIR=/tmp/skq-changelog-browser-evidence
+          export EXPO_PUBLIC_SUPABASE_URL=http://127.0.0.1:54321 EXPO_PUBLIC_SUPABASE_ANON_KEY="$ANON_KEY"
+          export EXPO_PUBLIC_ENV=staging EXPO_PUBLIC_SENTRY_DSN='' EXPO_PUBLIC_POSTHOG_KEY='' EXPO_PUBLIC_POSTHOG_API_KEY=''
+          unset EXPO_PUBLIC_BASE_URL
+          mkdir -p "$EVIDENCE_DIR"
+          npm run export:web
+          /tmp/skq-browser-env/bin/python scripts/challenge-proof-android/changelog-browser.py
+      - name: Synthetic browser evidence only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: changelog-browser-disposable-evidence
+          path: /tmp/skq-changelog-browser-evidence/
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Destroy disposable stack
         if: always()
         run: bash scripts/challenge-proof-android/prepare-local.sh stop

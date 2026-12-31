@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, TouchableOpacity } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { ChevronDown, ChevronUp, AlertTriangle, CheckCircle, Bug } from 'lucide-react-native';
 import Card from './ui/Card';
 
@@ -19,40 +19,40 @@ function formatDate(dateStr: string | null) {
 
 export default function ChangelogItem({ version, title, releaseDate, description, features, bugFixes, knownIssues, isCritical, expanded, onToggle }: Props) {
   return (
-    <Card className={isCritical ? 'border-l-4 border-red-500' : ''}>
-      <TouchableOpacity onPress={onToggle} activeOpacity={0.7}>
+    <Card testID={`changelog-card-${version}`} style={isCritical ? { ...styles.card, ...styles.criticalCard } : styles.card}>
+      <TouchableOpacity onPress={onToggle} activeOpacity={0.7} accessibilityRole="button" accessibilityState={{ expanded }}>
         <View className="flex-row items-start justify-between">
           <View className="flex-1 mr-3">
             <View className="flex-row items-center gap-2 flex-wrap">
-              <View className="bg-brand-terracotta px-2 py-0.5 rounded-full">
-                <Text className="text-white text-xs font-bold">v{version}</Text>
+              <View testID={`changelog-version-${version}`} style={styles.versionBadge} className="px-2 py-0.5 rounded-full">
+                <Text style={styles.versionText} className="text-xs font-bold">v{version}</Text>
               </View>
               {isCritical && (
-                <View className="bg-red-100 dark:bg-red-900/30 px-2 py-0.5 rounded-full flex-row items-center gap-1">
-                  <AlertTriangle size={10} color="#EF4444" />
-                  <Text className="text-red-600 text-xs font-bold">Critical</Text>
+                <View testID={`changelog-critical-${version}`} style={styles.criticalBadge} className="px-2 py-0.5 rounded-full flex-row items-center gap-1">
+                  <AlertTriangle size={10} color="#FCA5A5" />
+                  <Text style={styles.criticalText} className="text-xs font-bold">Critical</Text>
                 </View>
               )}
             </View>
-            <Text className="text-base font-bold text-gray-800 dark:text-gray-100 mt-1">{title}</Text>
-            <Text className="text-xs text-gray-400 mt-0.5">{formatDate(releaseDate)}</Text>
+            <Text style={styles.title} className="text-base font-bold mt-1">{title}</Text>
+            <Text style={styles.date} className="text-xs mt-0.5">{formatDate(releaseDate)}</Text>
           </View>
-          {expanded ? <ChevronUp color="#9CA3AF" size={20} /> : <ChevronDown color="#9CA3AF" size={20} />}
+          {expanded ? <ChevronUp color="#AAB6C8" size={20} /> : <ChevronDown color="#AAB6C8" size={20} />}
         </View>
       </TouchableOpacity>
 
       {expanded && (
-        <View className="mt-4 pt-4 border-t border-gray-100 dark:border-gray-700">
-          {description ? <Text className="text-sm text-gray-600 dark:text-gray-300 mb-3">{description}</Text> : null}
+        <View style={styles.divider} className="mt-4 pt-4 border-t">
+          {description ? <Text style={styles.body} className="text-sm mb-3">{description}</Text> : null}
 
           {features && features.length > 0 && (
             <View className="mb-3">
               <View className="flex-row items-center gap-1.5 mb-1.5">
                 <CheckCircle size={14} color="#4CAF50" />
-                <Text className="text-sm font-bold text-gray-700 dark:text-gray-200">New Features</Text>
+                <Text style={styles.heading} className="text-sm font-bold">New Features</Text>
               </View>
               {features.map((f, i) => (
-                <Text key={i} className="text-sm text-gray-600 dark:text-gray-300 ml-5 mb-1">• {f}</Text>
+                <Text key={i} style={styles.body} className="text-sm ml-5 mb-1">• {f}</Text>
               ))}
             </View>
           )}
@@ -61,10 +61,10 @@ export default function ChangelogItem({ version, title, releaseDate, description
             <View className="mb-3">
               <View className="flex-row items-center gap-1.5 mb-1.5">
                 <Bug size={14} color="#2196F3" />
-                <Text className="text-sm font-bold text-gray-700 dark:text-gray-200">Bug Fixes</Text>
+                <Text style={styles.heading} className="text-sm font-bold">Bug Fixes</Text>
               </View>
               {bugFixes.map((f, i) => (
-                <Text key={i} className="text-sm text-gray-600 dark:text-gray-300 ml-5 mb-1">• {f}</Text>
+                <Text key={i} style={styles.body} className="text-sm ml-5 mb-1">• {f}</Text>
               ))}
             </View>
           )}
@@ -73,10 +73,10 @@ export default function ChangelogItem({ version, title, releaseDate, description
             <View>
               <View className="flex-row items-center gap-1.5 mb-1.5">
                 <AlertTriangle size={14} color="#FF9800" />
-                <Text className="text-sm font-bold text-gray-700 dark:text-gray-200">Known Issues</Text>
+                <Text style={styles.heading} className="text-sm font-bold">Known Issues</Text>
               </View>
               {knownIssues.map((f, i) => (
-                <Text key={i} className="text-sm text-gray-600 dark:text-gray-300 ml-5 mb-1">• {f}</Text>
+                <Text key={i} style={styles.body} className="text-sm ml-5 mb-1">• {f}</Text>
               ))}
             </View>
           )}
@@ -85,3 +85,20 @@ export default function ChangelogItem({ version, title, releaseDate, description
     </Card>
   );
 }
+
+// The shared Card always has a dark background, independent of OS color scheme.
+// Explicit local styles keep native and web contrast consistent and avoid relying
+// on Card.className (which the shared component does not apply).
+const styles = StyleSheet.create({
+  card: { backgroundColor: '#0F1623', padding: 16 },
+  criticalCard: { borderLeftWidth: 4, borderLeftColor: '#FCA5A5' },
+  title: { color: '#F3F4F6' },
+  date: { color: '#AAB6C8' },
+  body: { color: '#CBD5E1' },
+  heading: { color: '#E2E8F0' },
+  divider: { borderColor: '#344155' },
+  versionBadge: { backgroundColor: '#D2673D' },
+  versionText: { color: '#07090D' },
+  criticalBadge: { backgroundColor: '#3B1821' },
+  criticalText: { color: '#FCA5A5' },
+});
