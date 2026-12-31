@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.skatequest.qa.hierarchy" android:versionCode="1" android:versionName="1">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
+    <application android:label="Synthetic QA hierarchy probe" android:debuggable="true" android:testOnly="true" />
+    <instrumentation android:name=".Dump" android:targetPackage="com.skatequest.qa.hierarchy" />
+</manifest>
