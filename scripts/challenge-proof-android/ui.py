@@ -1,6 +1,7 @@
 import base64, json, os, re, secrets, subprocess, sys, time
 from pathlib import Path
 import xml.etree.ElementTree as ET
+from focus import select_focus, present, candidates, activity_is_focused, resumed_lines
 
 PACKAGE='com.treesus6.skatequest'
 EVIDENCE=Path(os.environ.get('EVIDENCE_DIR','/tmp/skq-proof-android-evidence'))
@@ -194,10 +195,17 @@ def assert_boot_ready():
 
 def focus_snapshot():
     windows=adb('shell','dumpsys','window','windows')
+    if not present(candidates(windows)):
+        windows+='\n'+adb('shell','dumpsys','window')
     activities=adb('shell','dumpsys','activity','activities')
-    focus=[s.strip() for s in windows.splitlines() if 'mCurrentFocus=' in s or 'mFocusedWindow=' in s]
-    resumed=[s.strip() for s in activities.splitlines() if 'topResumedActivity=' in s or 'mResumedActivity:' in s]
+    input_dump='' if present(candidates(windows)) else adb('shell','dumpsys','input')
+    source,focus=select_focus(windows,input_dump,activities)
+    resumed=resumed_lines(activities)
     (EVIDENCE/'foreground.txt').write_text('\n'.join(focus+resumed)+'\n')
+    (EVIDENCE/'focus-sources.txt').write_text('\n'.join(
+        ['Selected: '+source]+['window: '+x for x in candidates(windows)]
+        +['input: '+x for x in candidates(input_dump)]
+        +['activities: '+x for x in candidates(activities)])+'\n')
     return (focus,resumed)
 
 def recover_system_launcher(raw):
@@ -343,17 +351,22 @@ def reset_login(account):
     login(account)
 
 def require_app_checkpoint(label):
-    raw=fresh_ui()
-    focus,resumed=focus_snapshot()
-    activity=re.compile(re.escape(PACKAGE)+r'/(?:\.|'+re.escape(PACKAGE)+r'\.)MainActivity\b')
-    assert any(activity.search(line) for line in focus), 'App window focus missing'
-    assert any(activity.search(line) for line in resumed), 'App resumed activity missing'
-    pid=adb('shell','pidof',PACKAGE).strip()
-    assert pid, 'No live app process'
-    evidence_xml(label+'.xml',raw)
-    snap(label)
-    (EVIDENCE/(label+'-pid.txt')).write_text(pid+'\n')
-    (EVIDENCE/(label+'-foreground.txt')).write_text('\n'.join(focus+resumed)+'\n')
+    for attempt in range(4):
+        raw=fresh_ui()
+        focus,resumed=focus_snapshot()
+        if activity_is_focused(focus,PACKAGE) and activity_is_focused(resumed,PACKAGE):
+            pid=adb('shell','pidof',PACKAGE).strip()
+            assert pid, 'No live app process'
+            evidence_xml(label+'.xml',raw)
+            snap(label)
+            focus,resumed=focus_snapshot()
+            if activity_is_focused(focus,PACKAGE) and activity_is_focused(resumed,PACKAGE):
+                (EVIDENCE/(label+'-pid.txt')).write_text(pid+'\n')
+                (EVIDENCE/(label+'-foreground.txt')).write_text('\n'.join(focus+resumed)+'\n')
+                (EVIDENCE/(label+'-focus-sources.txt')).write_text((EVIDENCE/'focus-sources.txt').read_text())
+                return
+        time.sleep(2)
+    raise AssertionError('App window focus/resumed activity not strictly confirmed: '+label)
 
 def wait_app_text(*parts,attempts=12,scroll=False):
     # Real app nodes only; allow merged native accessibility descriptions.
