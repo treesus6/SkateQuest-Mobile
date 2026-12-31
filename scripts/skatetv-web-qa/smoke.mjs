@@ -19,12 +19,13 @@ for (const username of ['QAChromium','QAWebKit']) {
  actors.push({id:user.id,email,password,username,client});
 }
 const evidence='/tmp/skq-skatetv-web-evidence';await mkdir(evidence,{recursive:true});
-async function open(browserType,device,actor,fn){
- const browser=await browserType.launch({headless:true});try{
+async function open(browserType,device,actor,fn,launchOptions={}){
+ const browser=await browserType.launch({headless:true,...launchOptions});try{
  const page=await browser.newPage(device);page.setDefaultTimeout(45000);page.on('dialog',d=>d.accept());
  try{
  await page.goto(base+'/skate-tv');await page.getByPlaceholder('Email').fill(actor.email);await page.getByPlaceholder('Password').fill(actor.password);await page.getByText('Sign In',{exact:true}).click();await page.waitForURL(u=>u.pathname==='/skate-tv',{timeout:45000});await page.getByText('POST CLIP',{exact:true}).waitFor();
  assert.equal(await page.getByText('SKATETV DID NOT LOAD',{exact:true}).count(),0);
+ console.log('Browser codec capability',browserType.name(),launchOptions.channel||'bundled',await page.evaluate(()=>{const v=document.createElement('video');return {mp4H264:v.canPlayType('video/mp4; codecs="avc1.42E01E"'),quicktime:v.canPlayType('video/quicktime'),webm:v.canPlayType('video/webm; codecs="vp9"')};}));
  await fn(page);
  }catch(e){await page.screenshot({path:join(evidence,browserType.name()+'-terminal.png'),mask:[page.locator('input,textarea')]}).catch(()=>{});await writeFile(join(evidence,browserType.name()+'-terminal.txt'),(await page.locator('body').innerText().catch(()=>'' )).replaceAll(actor.email,'[redacted]').replaceAll(actor.password,'[redacted]'));throw e;}
  }finally{await browser.close();}
@@ -77,7 +78,6 @@ try {
  await page.reload();await page.getByText('QA Chromium WebM',{exact:true}).waitFor();
  await playback(page,'QA WebKit QuickTime',second);
  });
- await open(chromium,{viewport:{width:900,height:800}},actors[0],async page=>{await playback(page,'QA WebKit QuickTime',second);});
  await open(chromium,{viewport:{width:900,height:800}},actors[0],async page=>{
  await page.getByText('POST CLIP',{exact:true}).click();
  const chooser=page.waitForEvent('filechooser');await page.getByText('CHOOSE A REAL SKATE VIDEO',{exact:true}).click();await(await chooser).setFiles(join(process.env.FIXTURE_DIR,'invalid.jpg'));
@@ -90,4 +90,10 @@ try {
  const attacker=actors[1].client;const foreign=await attacker.storage.from('skatetv-clips').upload('clips/'+actors[0].id+'/foreign.webm',await readFile(join(process.env.FIXTURE_DIR,'clip.webm')),{contentType:'video/webm'});assert(foreign.error,'Foreign owner path accepted');
  const res=await attacker.from('skatetv_clips').insert({user_id:actors[0].id,title:'Forged',video_url:first.video_url,likes:0,views:0,featured:false});assert(res.error,'Foreign clip row accepted');
  const read=await fetch(first.video_url);assert(read.ok);console.log('PASS cross-account owner RLS, real Storage and feed persistence');
+ // First test the actual branded Google Chrome browser with its normal codec support.
+ await open(chromium,{viewport:{width:900,height:800}},actors[0],async page=>{await playback(page,'QA WebKit QuickTime',second);},{channel:'chrome'});
+ // Bundled Chromium previously failed on MOV; preserve the explicit capability check and real decode attempt.
+ await open(chromium,{viewport:{width:900,height:800}},actors[0],async page=>{
+ await playback(page,'QA WebKit QuickTime',second);
+ });
 }finally{await new Promise(ok=>server.close(ok));}
