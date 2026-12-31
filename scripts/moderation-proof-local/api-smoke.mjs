@@ -159,7 +159,7 @@ function applyLocal(name){
 // Baseline installed with initial schema before REST readiness.
 const ownClip=randomUUID(), curatedClip=randomUUID(), pendingClip=randomUUID();
 ok(await service.from('skatetv_clips').insert([
- {id:ownClip,user_id:a.id},{id:curatedClip,user_id:null},
+ {id:ownClip,user_id:a.id,review_status:'unreviewed'},{id:curatedClip,user_id:null,review_status:'unreviewed'},
  {id:pendingClip,user_id:b.id,review_status:'pending'}
 ]));
 const blocks=c=>c.from('blocked_users');
