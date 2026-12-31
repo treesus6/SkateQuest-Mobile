@@ -380,6 +380,8 @@ export default function SkateTVVerifiedScreen() {
                 >
                   {playing ? (
                     <Video
+                      key={item.video_url}
+                      errorMessage="This clip couldn’t play on this device. Try another browser or an H.264 MP4 version."
                       source={{ uri: item.video_url }}
                       style={s.inlineVideo}
                       resizeMode={ResizeMode.CONTAIN}
@@ -484,6 +486,8 @@ export default function SkateTVVerifiedScreen() {
               {uploadVideo ? (
                 <View style={s.previewWrap}>
                   <Video
+                    key={uploadVideo}
+                    errorMessage="This device couldn’t preview the clip. For the widest playback support, choose an H.264 MP4."
                     source={{ uri: uploadVideo }}
                     style={s.previewVideo}
                     resizeMode={ResizeMode.CONTAIN}
