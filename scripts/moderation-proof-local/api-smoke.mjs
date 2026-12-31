@@ -94,3 +94,59 @@ assert.equal(ok(await rpc(retryReporter,{p_reported_user_id:m.id})),newId);
 console.log('PASS authenticated RPC dedupe after privacy policy change');
 console.log('PASS review-only subject privacy alternative: incoming confidential rows denied, own outgoing legacy list and moderator review preserved, history unchanged, anonymous/forged denied; incoming report visibility intentionally changes and requires approval');
 console.log('PASS actual disposable Supabase Auth/PostgREST moderation policy proof');
+
+// SkateTV: real Auth/PostgREST reproduction of the existing report RPC's
+// subject-wide dedupe and proposed narrowly scoped per-clip repair.
+const clipA=randomUUID(), clipB=randomUUID(), clipC=randomUUID();
+ok(await service.from('skatetv_clips').insert([
+ {id:clipA,user_id:b.id},{id:clipB,user_id:b.id},{id:clipC,user_id:f.id}
+]));
+const clipReport=(c,clip,owner=b.id,extra={})=>rpc(c,{
+ p_reported_user_id:owner,p_context:'skatetv_clip',p_context_id:clip,...extra
+});
+const actor=await login(a);
+const baselineA=ok(await clipReport(actor,clipA));
+const baselineB=ok(await clipReport(actor,clipB));
+assert.equal(baselineA,baselineB,'live-equivalent subject-wide dedupe hides the second clip report');
+const baselineRow=ok(await table(actor).select('context,context_id').eq('id',baselineA).single());
+assert.notEqual(baselineRow.context_id,clipB);
+console.log('PASS baseline reproduction: subject-wide RPC dedupe loses a distinct clip context');
+execFileSync('psql',[DB_URL,'-X','--set=ON_ERROR_STOP=1','--single-transaction','-f',fileURLToPath(new URL('./skatetv-report-proposal.sql',import.meta.url))],{stdio:'inherit'});
+// Two simultaneous real authenticated requests on separate client sessions.
+const actor2=await login(a);
+const [clipAId,retryA]=await Promise.all([clipReport(actor,clipA),clipReport(actor2,clipA)].map(async p=>ok(await p)));
+assert.equal(clipAId,retryA);
+const clipBId=ok(await clipReport(actor,clipB));
+assert.notEqual(clipAId,clipBId);
+for(const [id,clip] of [[clipAId,clipA],[clipBId,clipB]]) {
+ const row=ok(await table(actor).select('id,reporter_id,reported_user_id,context,context_id,status').eq('id',id).single());
+ assert.deepEqual(row,{id,reporter_id:a.id,reported_user_id:b.id,context:'skatetv_clip',context_id:clip,status:'pending'});
+ assert.deepEqual(ok(await table(freshSubject).select('id,reporter_id').eq('id',id)),[]);
+}
+assert.equal(ok(await table(actor).select('id').eq('context','skatetv_clip').eq('context_id',clipA)).length,1);
+await deny(clipReport(actor,clipC),'clip belongs to another user','P0001');
+await deny(clipReport(actor,randomUUID()),'nonexistent clip','P0001');
+await deny(clipReport(actor,'not-a-uuid'),'malformed clip id','P0001');
+await deny(clipReport(actor,null),'missing clip id','P0001');
+await deny(clipReport(actor,clipA,b.id,{p_reporter_id:f.id}),'spoof clip reporter','P0001');
+await deny(insert(actor,{context:'skatetv_clip',context_id:clipC}),'wrong owner through direct INSERT');
+await deny(insert(actor,{context:'skatetv_clip',context_id:null}),'missing clip through direct INSERT');
+await deny(insert(actor,{context:'skatetv_clip',context_id:'not-a-uuid'}),'malformed clip through direct INSERT');
+const validDirectClip=ok(await insert(actor,{reported_user_id:f.id,context:'skatetv_clip',context_id:clipC}));
+assert.equal(validDirectClip.status,'pending');
+const directRead=ok(await table(actor).select('reported_user_id,context,context_id').eq('id',validDirectClip.id).single());
+assert.deepEqual(directRead,{reported_user_id:f.id,context:'skatetv_clip',context_id:clipC});
+const anonClip=await clipReport(anonymous,clipA);assert.ok(anonClip.error);
+assert.deepEqual(ok(await table(forged).update({status:'dismissed'}).eq('id',clipBId).select('id')),[]);
+const adminClip=ok(await table(moderator).select('context_id,reported_user_id,status').eq('id',clipBId).single());
+assert.deepEqual(adminClip,{context_id:clipB,reported_user_id:b.id,status:'pending'});
+const reviewClip=ok(await table(moderator).update({status:'reviewed',moderator_id:m.id,reviewed_at:new Date().toISOString()}).eq('id',clipBId).eq('status','pending').select('id,status').single());
+assert.deepEqual(reviewClip,{id:clipBId,status:'reviewed'});
+const freshActor=await login(a);
+assert.equal(ok(await table(freshActor).select('status').eq('id',clipBId).single()).status,'reviewed');
+assert.equal(ok(await rpc(freshActor,{p_reported_user_id:m.id})),newId);
+const legacySameOwner=ok(await rpc(freshActor,{p_reported_user_id:b.id}));
+assert.notEqual(legacySameOwner,clipAId);
+assert.equal(ok(await table(freshActor).select('context').eq('id',legacySameOwner).single()).context,null);
+console.log('PASS clip owner/context, distinct clip reports, concurrent RPC retry, spoof/missing/mismatched denial, confidential subject read, moderator review/fresh login and unchanged legacy report dedupe');
+console.log('NOTE review marks the report, not removal of the clip; block/hide and removal remain separate gates.');

@@ -26,4 +26,13 @@ revoke execute on function public.report_user(uuid,uuid,text,text,text,text) fro
 grant execute on function public.report_user(uuid,uuid,text,text,text,text) to authenticated;
 
 grant select,insert,update,delete on public.profiles,public.user_reports to service_role;
+-- Relevant clip identity columns and live read rule only; not a staging clone.
+create table public.skatetv_clips(
+ id uuid primary key default gen_random_uuid(),
+ user_id uuid not null references public.profiles(id) on delete cascade
+);
+alter table public.skatetv_clips enable row level security;
+grant select on public.skatetv_clips to authenticated;
+grant select,insert,delete on public.skatetv_clips to service_role;
+create policy anyone_can_view_skatetv on public.skatetv_clips for select to authenticated using (true);
 notify pgrst, 'reload schema';
