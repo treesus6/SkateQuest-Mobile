@@ -150,3 +150,77 @@ assert.notEqual(legacySameOwner,clipAId);
 assert.equal(ok(await table(freshActor).select('context').eq('id',legacySameOwner).single()).context,null);
 console.log('PASS clip owner/context, distinct clip reports, concurrent RPC retry, spoof/missing/mismatched denial, confidential subject read, moderator review/fresh login and unchanged legacy report dedupe');
 console.log('NOTE review marks the report, not removal of the clip; block/hide and removal remain separate gates.');
+
+// Persistent block and reciprocal feed/engagement. Live-equivalent baseline
+// functions and relevant columns are installed only in this disposable DB.
+function applyLocal(name){
+ execFileSync('psql',[DB_URL,'-X','--set=ON_ERROR_STOP=1','--single-transaction','-f',fileURLToPath(new URL(name,import.meta.url))],{stdio:'inherit'});
+}
+applyLocal('./skatetv-block-baseline.sql');
+const ownClip=randomUUID(), curatedClip=randomUUID(), pendingClip=randomUUID();
+ok(await service.from('skatetv_clips').insert([
+ {id:ownClip,user_id:a.id},{id:curatedClip,user_id:null},
+ {id:pendingClip,user_id:b.id,review_status:'pending'}
+]));
+const blocks=c=>c.from('blocked_users');
+const clips=c=>c.from('skatetv_clips');
+const clipRead=async(c,id)=>ok(await clips(c).select('id').eq('id',id));
+const like=(c,id)=>c.rpc('toggle_skatetv_like',{p_clip_id:id});
+const view=(c,id)=>c.rpc('record_skatetv_view',{p_clip_id:id});
+const judge=(c,id)=>c.rpc('judge_spotlight_clip',{p_clip_id:id,p_vote:'stomped'});
+const blockOwner=await login(a), blockTarget=await login(b), stranger=await login(f);
+const blockRow=ok(await blocks(blockOwner).insert({user_id:a.id,blocked_user_id:b.id}).select('id,user_id,blocked_user_id').single());
+assert.deepEqual(blockRow,{id:blockRow.id,user_id:a.id,blocked_user_id:b.id});
+const freshBlockOwner=await login(a);
+assert.equal(ok(await blocks(freshBlockOwner).select('id').eq('id',blockRow.id).single()).id,blockRow.id);
+assert.deepEqual(ok(await blocks(blockTarget).select('id').eq('id',blockRow.id)),[]);
+assert.deepEqual(await clipRead(freshBlockOwner,clipA),[{id:clipA}]);
+assert.deepEqual(await clipRead(blockTarget,ownClip),[{id:ownClip}]);
+assert.deepEqual(ok(await like(freshBlockOwner,clipA)),{liked:true,likes:1});
+assert.deepEqual(ok(await view(freshBlockOwner,clipA)),{views:1});
+assert.equal(ok(await judge(freshBlockOwner,pendingClip)).status,'PENDING');
+console.log('PASS baseline reproduction: persisted block does not hide either feed or prevent existing like/view/judge RPCs');
+
+applyLocal('./skatetv-block-proposal.sql');
+const ownerReload=await login(a), targetReload=await login(b);
+assert.deepEqual(await clipRead(ownerReload,clipA),[]);
+assert.deepEqual(await clipRead(ownerReload,clipB),[]);
+assert.deepEqual(await clipRead(targetReload,ownClip),[]);
+assert.deepEqual(await clipRead(ownerReload,ownClip),[{id:ownClip}]);
+assert.deepEqual(await clipRead(targetReload,clipA),[{id:clipA}]);
+assert.deepEqual(await clipRead(ownerReload,curatedClip),[{id:curatedClip}]);
+assert.deepEqual(await clipRead(stranger,clipA),[{id:clipA}]);
+assert.deepEqual(await clipRead(stranger,ownClip),[{id:ownClip}]);
+assert.deepEqual(await clipRead(anonymous,clipA),[]);
+for(const [c,id] of [[ownerReload,clipA],[targetReload,ownClip]]) {
+ await deny(like(c,id),'blocked like RPC','P0001');
+ await deny(view(c,id),'blocked view RPC','P0001');
+}
+await deny(judge(ownerReload,pendingClip),'blocked judge RPC','P0001');
+await deny(judge(targetReload,ownClip),'reciprocal blocked judge RPC','P0001');
+const hiddenReport=await clipReport(ownerReload,pendingClip);
+assert.equal(hiddenReport.error?.code,'P0001');
+await deny(insert(ownerReload,{context:'skatetv_clip',context_id:pendingClip}),'blocked clip direct report');
+assert.equal(ok(await table(ownerReload).select('id').eq('id',clipAId).single()).id,clipAId);
+assert.equal(ok(await table(moderator).select('id').eq('id',clipAId).single()).id,clipAId);
+const baselineCounters=ok(await clips(service).select('likes,views').eq('id',clipA).single());
+assert.deepEqual(baselineCounters,{likes:1,views:1});
+assert.deepEqual(ok(await clips(service).select('stomped_votes,bail_votes,review_status').eq('id',pendingClip).single()),{stomped_votes:1,bail_votes:0,review_status:'pending'});
+await deny(blocks(stranger).insert({user_id:a.id,blocked_user_id:f.id}),'spoof block owner');
+assert.deepEqual(ok(await blocks(targetReload).delete().eq('id',blockRow.id).select('id')),[]);
+assert.deepEqual(await clipRead(ownerReload,clipA),[]);
+assert.deepEqual(ok(await like(stranger,clipA)),{liked:true,likes:2});
+assert.deepEqual(ok(await view(stranger,clipA)),{views:2});
+assert.deepEqual(ok(await view(stranger,clipA)),{views:2});
+assert.equal(ok(await judge(stranger,pendingClip)).status,'PENDING');
+assert.ok((await ownerReload.rpc('can_view_owner',{p_owner:b.id})).error,'private helper must not be a public RPC');
+assert.deepEqual(ok(await blocks(ownerReload).delete().eq('id',blockRow.id).select('id')),[{id:blockRow.id}]);
+assert.deepEqual(ok(await blocks(await login(a)).select('id').eq('id',blockRow.id)),[]);
+const unblockedOwner=await login(a), unblockedTarget=await login(b);
+assert.deepEqual(await clipRead(unblockedOwner,clipA),[{id:clipA}]);
+assert.deepEqual(await clipRead(unblockedTarget,ownClip),[{id:ownClip}]);
+assert.deepEqual(ok(await like(unblockedOwner,clipA)),{liked:false,likes:1});
+assert.deepEqual(ok(await view(unblockedOwner,clipA)),{views:2});
+assert.equal(ok(await clipReport(unblockedOwner,pendingClip))!==null,true);
+console.log('PASS persisted block/unblock, reciprocal feed and like/view/judge denial, unchanged counters, own/curated/unrelated feed, existing report privacy, unrelated engagement/idempotency and fresh-login restore');
+console.log('NOTE proposal only: public video URLs remain public; no claim of global block, moderation removal, device UI, or production rollout.');
