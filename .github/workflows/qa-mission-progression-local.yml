@@ -1,0 +1,29 @@
+# QA-only branch workflow. Never merge this runner into main.
+name: Mission progression disposable Supabase acceptance
+on:
+  push:
+    branches: [qa/mission-progression-local-20261231]
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.22.1'
+          cache: npm
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.79.0
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Install test tools if needed
+        run: |
+          command -v psql && command -v ffmpeg || {
+            sudo apt-get update -qq
+            sudo apt-get install -y postgresql-client ffmpeg
+          }
+      - name: Run Auth Storage and REST acceptance against local disposable database
+        run: bash scripts/mission-progression-api/run.sh
