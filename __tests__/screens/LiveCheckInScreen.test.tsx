@@ -1,6 +1,5 @@
 import React from 'react';
-import { RefreshControl } from 'react-native';
-import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import LiveCheckInScreen from '../../screens/LiveCheckInScreen';
 import { liveSkatingService, type LiveSkater, type CruisingPresence } from '../../lib/liveSkatingService';
 
@@ -22,14 +21,17 @@ const own: CruisingPresence = {
 };
 
 beforeEach(() => { jest.restoreAllMocks(); });
+afterEach(() => { jest.useRealTimers(); });
 
 it('hides formerly visible peer locations when a refresh cannot authorize the feed and recovers on retry', async () => {
+  jest.useFakeTimers();
   jest.spyOn(liveSkatingService, 'getActive')
     .mockResolvedValueOnce([peer]).mockRejectedValueOnce(new Error('offline')).mockResolvedValue([]);
   jest.spyOn(liveSkatingService, 'getOwn').mockResolvedValue(null);
   const view = await render(<LiveCheckInScreen />);
   await waitFor(() => expect(view.getByText('Synthetic private spot')).toBeTruthy());
-  await fireEvent(view.UNSAFE_getByType(RefreshControl), 'refresh');
+  // Exercise the actual screen's 30-second poll, not a renderer-internal query.
+  await act(async () => { jest.advanceTimersByTime(30000); });
   await waitFor(() => expect(view.getByText('Live scene unavailable')).toBeTruthy());
   expect(view.queryByText('Synthetic private spot')).toBeNull();
   expect(view.queryByText('Synthetic peer message')).toBeNull();
