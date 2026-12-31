@@ -1,0 +1,98 @@
+name: Android notification account switch (disposable Supabase)
+on:
+  push:
+    branches: [qa/challenge-actual-local-supabase-20261225]
+    paths: ['.github/workflows/qa-notification-native.yml', 'scripts/notification-proof-native/**']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      CI: '1'
+      EXPO_NO_TELEMETRY: '1'
+      GRADLE_USER_HOME: /tmp/skq-proof-gradle
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: eee59b8b00dd07429c27a960a1fe3c0d9575a094
+          path: runtime
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 3b845f1a52cb27b83427c924473c5a126cc2e672
+          path: qa-fixture
+          sparse-checkout: scripts/challenge-proof-android
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.22.1'
+          cache: npm
+          cache-dependency-path: runtime/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.79.0
+      - name: Verify exact runtime and fixture, install dependencies
+        run: |
+          test "$(git -C runtime rev-parse HEAD)" = eee59b8b00dd07429c27a960a1fe3c0d9575a094
+          test "$(git -C qa-fixture rev-parse HEAD)" = 3b845f1a52cb27b83427c924473c5a126cc2e672
+          (cd runtime && npm ci)
+          npm install --global eas-cli
+          command -v psql || { sudo apt-get update -qq && sudo apt-get install -y postgresql-client; }
+          mkdir -p /tmp/skq-proof-android-evidence
+          git -C runtime rev-parse HEAD > /tmp/skq-proof-android-evidence/runtime-sha.txt
+          git -C qa-fixture rev-parse HEAD > /tmp/skq-proof-android-evidence/fixture-sha.txt
+      - name: Stage isolated local backend
+        run: |
+          cd runtime
+          GITHUB_WORKSPACE="$PWD" bash "$GITHUB_WORKSPACE/qa-fixture/scripts/challenge-proof-android/prepare-local.sh" init
+      - name: Existing signer, local QA APK only
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          EXPO_PUBLIC_MAPBOX_ACCESS_TOKEN: ${{ secrets.EXPO_PUBLIC_MAPBOX_ACCESS_TOKEN }}
+          MAPBOX_DOWNLOADS_TOKEN: ${{ secrets.MAPBOX_DOWNLOADS_TOKEN }}
+        run: |
+          cd runtime
+          bash "$GITHUB_WORKSPACE/qa-fixture/scripts/challenge-proof-android/build-qa.sh"
+          TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          "$TOOLS/aapt" dump badging /tmp/skq-proof-android.apk > /tmp/skq-proof-android-evidence/apk-badging.txt
+          cp /tmp/skq-proof-apk.sha256 /tmp/skq-proof-signer.txt /tmp/skq-proof-android-manifest.txt /tmp/skq-proof-android-evidence/
+      - name: Restart exact disposable Auth fixture and seed synthetic accounts
+        run: |
+          cd runtime
+          GITHUB_WORKSPACE="$PWD" bash "$GITHUB_WORKSPACE/qa-fixture/scripts/challenge-proof-android/prepare-local.sh" seed
+      - name: Enable KVM
+        run: test -e /dev/kvm && sudo chmod 666 /dev/kvm
+      - name: Actual two-account Android notification read and switch
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: default
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 2048M
+          heap-size: 384M
+          script: bash scripts/notification-proof-native/run.sh
+      - name: Capture synthetic evidence only (no APK, local credentials or keys)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: notification-native-disposable-evidence
+          path: /tmp/skq-proof-android-evidence/
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Stop only disposable stack
+        if: always()
+        run: |
+          cd runtime
+          GITHUB_WORKSPACE="$PWD" bash "$GITHUB_WORKSPACE/qa-fixture/scripts/challenge-proof-android/prepare-local.sh" stop
+
