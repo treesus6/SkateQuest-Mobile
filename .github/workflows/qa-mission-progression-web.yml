@@ -1,0 +1,35 @@
+name: Mission progression Chromium and iPhone-size WebKit QA
+on:
+  push:
+    branches: [qa/mission-progression-web-20261231]
+permissions:
+  contents: read
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.22.1'
+          cache: npm
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.79.0
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Install test tools and pinned Playwright
+        run: |
+          command -v psql && command -v ffmpeg || { sudo apt-get update -qq; sudo apt-get install -y postgresql-client ffmpeg; }
+          mkdir -p /tmp/sq-playwright
+          npm install --prefix /tmp/sq-playwright --no-audit --no-fund playwright@1.56.1
+          /tmp/sq-playwright/node_modules/.bin/playwright install --with-deps chromium webkit
+      - name: Prepare disposable local backend
+        run: |
+          bash scripts/mission-native-qa/prepare-local.sh init
+          bash scripts/mission-native-qa/prepare-local.sh seed
+      - name: Exercise real static web app with synthetic login
+        run: bash scripts/mission-web-qa/run.sh
+      - name: Clean up isolated backend
+        if: always()
+        run: bash scripts/mission-native-qa/prepare-local.sh stop
