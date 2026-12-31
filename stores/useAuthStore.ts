@@ -4,6 +4,7 @@ import * as Sentry from '@sentry/react-native';
 import { analytics, SkateEvents } from '../lib/analytics';
 import { supabase } from '../lib/supabase';
 import { applyPendingReferralCode } from '../lib/pendingReferral';
+import { useNotificationStore } from './useNotificationStore';
 
 interface AuthState {
   user: User | null;
@@ -165,3 +166,10 @@ export const useAuthStore = create<AuthState>((set) => ({
     return { error };
   },
 }));
+
+// Clear private notification state synchronously on account transitions, including logout.
+useAuthStore.subscribe((state, previous) => {
+  if (state.user?.id !== previous.user?.id) {
+    useNotificationStore.getState().setAccount(state.user?.id ?? null);
+  }
+});
