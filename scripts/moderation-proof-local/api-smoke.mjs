@@ -156,7 +156,7 @@ console.log('NOTE review marks the report, not removal of the clip; block/hide a
 function applyLocal(name){
  execFileSync('psql',[DB_URL,'-X','--set=ON_ERROR_STOP=1','--single-transaction','-f',fileURLToPath(new URL(name,import.meta.url))],{stdio:'inherit'});
 }
-applyLocal('./skatetv-block-baseline.sql');
+// Baseline installed with initial schema before REST readiness.
 const ownClip=randomUUID(), curatedClip=randomUUID(), pendingClip=randomUUID();
 ok(await service.from('skatetv_clips').insert([
  {id:ownClip,user_id:a.id},{id:curatedClip,user_id:null},

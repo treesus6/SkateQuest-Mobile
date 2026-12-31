@@ -20,9 +20,9 @@ a(api.origin==='http://127.0.0.1:54321'&&api.pathname==='/');
 a(db.hostname==='127.0.0.1'&&db.port==='54322'&&['postgres:','postgresql:'].includes(db.protocol));
 a(process.env.ANON_KEY&&process.env.SERVICE_ROLE_KEY);
 JS
-psql "$DB_URL" -X --set=ON_ERROR_STOP=1 --single-transaction -f "$HERE/api-schema.sql"
+psql "$DB_URL" -X --set=ON_ERROR_STOP=1 --single-transaction -f "$HERE/api-schema.sql" -f "$HERE/skatetv-block-baseline.sql"
 for attempt in {1..30}; do
-  if curl -fsS -o /dev/null "$API_URL/rest/v1/user_reports?select=id&limit=1" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $ANON_KEY"; then break; fi
+  if curl -fsS -o /dev/null "$API_URL/rest/v1/user_reports?select=id&limit=1" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $ANON_KEY" && curl -fsS -o /dev/null "$API_URL/rest/v1/skatetv_clips?select=id,review_status&limit=1" -H "apikey: $ANON_KEY" -H "Authorization: Bearer $ANON_KEY"; then break; fi
   if [[ "$attempt" == 30 ]]; then echo 'Local REST schema unavailable'; exit 3; fi
   sleep 1
 done
