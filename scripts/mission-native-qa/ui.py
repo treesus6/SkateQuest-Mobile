@@ -306,6 +306,8 @@ def main():
     except AssertionError: pass
     wait('Email',kind='email',scroll=True)
     enter('Email',STATE['email'],'email',scroll=True)
+    # The focused email keyboard clips the password below the visible viewport.
+    dismiss_keyboard_if_visible('auth-email')
     enter('Password',STATE['password'],'password',scroll=True)
     dismiss_keyboard_if_visible('auth')
     tap('Sign In',kind='action',scroll=True)
