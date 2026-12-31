@@ -4,8 +4,20 @@ const require=createRequire('/tmp/sq-playwright/package.json');const {chromium,w
 const root=resolve(process.env.CHECKOUT,'dist');const mime={'.html':'text/html','.js':'application/javascript','.css':'text/css','.json':'application/json','.png':'image/png','.jpg':'image/jpeg','.svg':'image/svg+xml','.woff2':'font/woff2','.ttf':'font/ttf'};
 const server=createServer(async(req,res)=>{try{const raw=new URL(req.url,'http://127.0.0.1').pathname;let p=resolve(root,'.'+decodeURIComponent(raw));assert(p===root||p.startsWith(root+'/'));if(raw==='/')p=join(root,'index.html');else if(!extname(p)){try{const s=await stat(p);if(s.isDirectory())p=join(p,'index.html');}catch{p+='.html';}}const data=await readFile(p);res.writeHead(200,{'Content-Type':mime[extname(p)]??'application/octet-stream'});res.end(data);}catch{res.writeHead(404);res.end('Not found');}});await new Promise(ok=>server.listen(4173,'127.0.0.1',ok));
 const base='http://127.0.0.1:4173';
+assert.equal(new URL(process.env.API_URL).origin,'http://127.0.0.1:54321');
+const {createClient}=createRequire(join(process.env.CHECKOUT,'package.json'))('@supabase/supabase-js');
+async function verifyProof(account,args){
+ const client=createClient(process.env.API_URL,process.env.ANON_KEY,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}});
+ const auth=await client.auth.signInWithPassword({email:account.email,password:account.password});assert.equal(auth.error,null);assert.equal(auth.data.user.id,account.id);
+ const cards=await client.rpc('list_rotating_proof_challenges');assert.equal(cards.error,null);assert(cards.data.some(c=>c.challenge_id===args.p_challenge_id&&c.pending===true&&!c.completed),'Exact submitted challenge not pending');
+ const media=await client.from('media').select('id,user_id,type,url,file_size').eq('id',args.p_media_id).single();assert.equal(media.error,null);assert.equal(media.data.user_id,account.id);assert.equal(media.data.type,'video');
+ const url=new URL(media.data.url);assert.equal(url.origin,new URL(process.env.API_URL).origin);
+ const response=await fetch(url);assert(response.ok);const bytes=Buffer.from(await response.arrayBuffer());const original=await readFile(process.env.FIXTURE_VIDEO);assert.equal(media.data.file_size,original.length);assert.deepEqual(bytes,original);
+ console.log('PASS fresh Auth readback of exact pending challenge, owned media, and actual Storage video bytes');
+}
 async function signIn(page,route,account){await page.goto(base+route);await page.getByPlaceholder('Email').fill(account.email);await page.getByPlaceholder('Password').fill(account.password);await page.getByText('Sign In',{exact:true}).click();await page.waitForURL(u=>u.pathname===route,{timeout:45000});}
 async function browserRun(browserType,device,first,account=actor){const browser=await browserType.launch({headless:true});try{const context=await browser.newContext({...device,geolocation:{latitude:45.6031142,longitude:-122.7604865,accuracy:10},permissions:['geolocation']});const page=await context.newPage();page.setDefaultTimeout(45000);
+ const diagnostics=[];const safePath=url=>{try{return new URL(url).pathname.replace(/[0-9a-f]{8}-[0-9a-f-]{27,}/gi,'[id]');}catch{return '[invalid]';}};page.on('pageerror',error=>diagnostics.push({type:'pageerror',name:error.name}));page.on('console',message=>{if(message.type()==='error')diagnostics.push({type:'console-error'});});page.on('requestfailed',request=>diagnostics.push({type:'requestfailed',method:request.method(),path:safePath(request.url()),error:request.failure()?.errorText}));page.on('response',response=>{if(response.status()>=400)diagnostics.push({type:'http-error',status:response.status(),path:safePath(response.url())});});
  const evidence='/tmp/skq-mission-web-evidence';await mkdir(evidence,{recursive:true});const tag=browserType.name()+'-'+(first?'fresh':'returning');
  try{
  await signIn(page,'/daily-quests',account);await page.getByText('THE NEXT LEVEL.',{exact:true}).waitFor();await page.getByText('DAILY STACK',{exact:false}).waitFor();
@@ -15,9 +27,17 @@ async function browserRun(browserType,device,first,account=actor){const browser=
  await page.goto(base+'/skate-passport');await page.getByText('YOUR PRIVATE SKATE HISTORY',{exact:true}).waitFor();await page.getByText('HUNT STAMPS',{exact:true}).waitFor();
  await page.goto(base+'/challenges');await page.getByText('FILM THE LINE.',{exact:true}).waitFor();await page.getByRole('button',{name:'START & FILM',exact:true}).first().click();await page.waitForURL(u=>u.pathname==='/upload-media',{timeout:45000});
  const chooserPromise=page.waitForEvent('filechooser');await page.getByText('Video from Gallery',{exact:true}).click();await (await chooserPromise).setFiles(process.env.FIXTURE_VIDEO);await page.getByText('Preview',{exact:true}).waitFor();
+ const proofResponse=page.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname==='/rest/v1/rpc/submit_challenge_proof').catch(()=>null);
  const dialogPromise=page.waitForEvent('dialog');const clicking=page.getByText('Submit Challenge Proof',{exact:true}).click();const dialog=await dialogPromise;const msg=dialog.message();await dialog.accept();await clicking;assert.match(msg,/Challenge proof uploaded and sent to the Judge/);
- await page.goto(base+'/challenges');await page.getByText('AWAITING COMMUNITY APPROVAL',{exact:true}).first().waitFor();
+ const submitted=await proofResponse;assert(submitted&&submitted.ok(),'No successful actual submit_challenge_proof response');const args=submitted.request().postDataJSON();assert.equal(typeof args.p_challenge_id,'string');assert.equal(typeof args.p_media_id,'string');await verifyProof(account,args);
+ // Do not race an in-app router.back with a hard navigation after the dialog.
+ // First verify the ordinary app return, then independently test a hard reload.
+ await page.waitForURL(u=>u.pathname==='/challenges',{timeout:10000}).catch(()=>{});
+ if(new URL(page.url()).pathname==='/upload-media'){await page.getByText('← Back',{exact:true}).click();}
+ await page.waitForURL(u=>u.pathname==='/challenges',{timeout:45000});
+ await page.getByText('AWAITING COMMUNITY APPROVAL',{exact:true}).first().waitFor();
+ await page.reload();await page.getByText('AWAITING COMMUNITY APPROVAL',{exact:true}).first().waitFor();
  await context.close();console.log(`PASS ${browserType.name()} real UI login, board, park stamp, passport, challenge navigation${first?', location scan and claims':', same account persisted from Chromium'}.`);
- }catch(error){await page.screenshot({path:join(evidence,tag+'-terminal.png'),mask:[page.locator('input,textarea')]}).catch(()=>{});await writeFile(join(evidence,tag+'-terminal.txt'),`route=${new URL(page.url()).pathname}\n${(await page.locator('body').innerText().catch(()=>'' )).replaceAll(account.email,'[redacted]').replaceAll(account.password,'[redacted]')}`).catch(()=>{});throw error;}
+ }catch(error){await writeFile(join(evidence,tag+'-network.json'),JSON.stringify(diagnostics.slice(-100),null,2)).catch(()=>{});await page.screenshot({path:join(evidence,tag+'-terminal.png'),mask:[page.locator('input,textarea')]}).catch(()=>{});await writeFile(join(evidence,tag+'-terminal.txt'),`route=${new URL(page.url()).pathname}\n${(await page.locator('body').innerText().catch(()=>'' )).replaceAll(account.email,'[redacted]').replaceAll(account.password,'[redacted]')}`).catch(()=>{});throw error;}
  }finally{await browser.close();}}
 try{await browserRun(chromium,{viewport:{width:900,height:800}},true);await browserRun(webkit,devices['iPhone 13'],false);const fresh=process.env.FIXTURE_STATE+'.webkit';execFileSync('node',[join(process.env.CHECKOUT,'scripts/mission-native-qa/fixture.mjs'),'seed'],{env:{...process.env,FIXTURE_STATE:fresh},stdio:'inherit'});await browserRun(webkit,devices['iPhone 13'],true,JSON.parse(await readFile(fresh,'utf8')));}finally{await new Promise(ok=>server.close(ok));}
