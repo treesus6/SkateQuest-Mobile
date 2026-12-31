@@ -17,3 +17,10 @@ create policy "Profiles insert" on public.profiles for insert to authenticated w
 create policy "Users can update own profile" on public.profiles for update using ((select auth.uid())=id);
 create policy "Enable read access for all users" on public.blocked_users for select using(true);
 create policy anyone_can_view_checkins on public.live_checkins for select to authenticated using(true);
+
+-- Exact legacy view shape and security_invoker option from the read-only hosted catalog.
+-- Project its current DML privileges; the underlying table grants/RLS must still deny writes.
+create view public.check_ins with (security_invoker = true) as
+select id, park_id as spot_id, user_id, latitude, longitude, created_at
+from public.live_checkins;
+grant select, insert, update, delete on public.check_ins to anon,authenticated;

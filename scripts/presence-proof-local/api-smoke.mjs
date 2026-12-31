@@ -19,6 +19,8 @@ const a=await makeUser(), b=await makeUser(), c=await makeUser();
 const spot=(client)=>client.from('live_checkins').select('user_id,latitude,longitude,message,expires_at').eq('user_id',a.id);
 const cruising=(client)=>client.from('skating_now').select('user_id,started_at,expires_at').eq('user_id',a.id);
 const spotRows=async client=>must('read spot',await spot(client));
+const legacyRows=async client=>must('read legacy check_ins',await client.from('check_ins')
+  .select('id,spot_id,user_id,latitude,longitude,created_at').eq('user_id',a.id).order('id'));
 const cruisingRows=async client=>must('read cruising',await cruising(client));
 const privacy=async is_public=>{const rows=must('update own visibility',await a.c.from('profiles').update({is_public}).eq('id',a.id).select('is_public'));assert.deepEqual(rows,[{is_public}]);};
 const block=async(x,y)=>must('seed synthetic block',await admin.from('blocked_users').insert({user_id:x.id,blocked_user_id:y.id}));
@@ -29,6 +31,7 @@ await privacy(false);
 const leaked=await spotRows(b.c);
 assert.equal(leaked.length,1,'expected baseline policy to expose private synthetic spot');
 assert.equal(leaked[0].message,'synthetic fixture');
+assert.equal((await legacyRows(b.c)).length,1,'legacy view inherits baseline private location leak');
 console.log('EXPECTED RED: real Auth/PostgREST peer can read private synthetic spot coordinates/message under existing policy.');
 const applyFixture=name=>execFileSync('psql',[process.env.DB_URL,'-X','--set=ON_ERROR_STOP=1','--single-transaction','-f',fileURLToPath(new URL(name,import.meta.url))],{stdio:'inherit'});
 applyFixture('./blocked-read-policy-projection.sql');
@@ -50,6 +53,9 @@ assert.equal((await spotRows(a.c)).length,1);
 assert.equal((await cruisingRows(a.c)).length,1);
 assert.equal((await spotRows(c.c)).length,1);
 assert.equal((await cruisingRows(c.c)).length,1);
+assert.equal((await legacyRows(b.c)).length,0,'incoming block denied via legacy view');
+assert.equal((await legacyRows(a.c)).length,1,'legacy owner read preserved');
+assert.equal((await legacyRows(c.c)).length,1,'legacy unrelated public read preserved');
 assert.deepEqual(await ownBlockRows(b.c),[]);
 const privateRpc=await b.c.schema('private').rpc('can_view_public_presence',{p_target:a.id});
 assert(privateRpc.error,'private helper must not be exposed through PostgREST');
@@ -58,6 +64,7 @@ assert.equal((await cruisingRows(b.c)).length,1);
 await createBlock(b,a);
 assert.equal((await spotRows(b.c)).length,0);
 assert.equal((await cruisingRows(b.c)).length,0);
+assert.equal((await legacyRows(b.c)).length,0,'outgoing block denied via legacy view');
 assert.deepEqual(await ownBlockRows(a.c),[]);
 await removeBlock(b,a);
 assert.equal((await spotRows(b.c)).length,1);
@@ -67,10 +74,25 @@ console.log('PASS: both presence modes deny both block directions after owner-on
 await privacy(false);
 assert.equal((await spotRows(b.c)).length,0);
 assert.equal((await spotRows(a.c)).length,1);
+assert.equal((await legacyRows(b.c)).length,0,'private profile hidden via legacy view');
+assert.equal((await legacyRows(a.c)).length,1,'private owner retains history via legacy view');
 await privacy(true);
 assert.equal((await spotRows(b.c)).length,1);
 for(const [x,y] of [[a,b],[b,a]]){await block(x,y);assert.equal((await spotRows(b.c)).length,0);assert.equal((await spotRows(c.c)).length,1);await unblock(x,y);}
 assert.equal((await spotRows(fresh())).length,0);
+assert.equal((await legacyRows(fresh())).length,0,'anonymous legacy read denied');
+assert.equal((await legacyRows(b.c)).length,1,'unblocked legacy peer recovers');
+for(const client of [a.c,b.c,fresh()]){
+  const insert=await client.from('check_ins').insert({user_id:a.id,latitude:0,longitude:0});
+  assert(insert.error,'legacy alias must not bypass verified checkin write path');
+  const update=await client.from('check_ins').update({latitude:1}).eq('user_id',a.id);
+  assert(update.error,'legacy alias must not bypass update privilege');
+  const remove=await client.from('check_ins').delete().eq('user_id',a.id);
+  assert(remove.error,'legacy alias must not bypass delete privilege');
+}
+assert.equal((await legacyRows(a.c)).length,1);
+assert.equal((await legacyRows(a.c))[0].latitude,0);
+console.log('PASS: old check_ins invoker alias inherits private/block/anonymous filtering and denies all direct DML; owner and public unblocked history retained.');
 console.log('PASS: private spot owner-only, both block directions, public unrelated peer and anonymous denial.');
 const denied=await fresh().rpc('start_skating_now');assert(denied.error);
 must('start cruising',await a.c.rpc('start_skating_now'));
@@ -122,4 +144,32 @@ const ledger=await rewards();assert.equal(ledger.length,2);assert(ledger.every(r
 assert.deepEqual(ledger.map(r=>r.reward_key).sort(),['checkin:'+verified.checkin_id,'checkin:'+web.checkin_id].sort());
 assert.equal(await xp(),50);
 assert.equal((await spotRows(b.c)).length,3);
+// Check the older client query shape, including spot_id alias and time window.
+const legacyNear=must('legacy selected spot read',await b.c.from('check_ins')
+  .select('id,spot_id,user_id,latitude,longitude,created_at').eq('spot_id',near.id)
+  .gte('created_at',new Date(Date.now()-7*24*3600*1000).toISOString()));
+assert.equal(legacyNear.length,1);
+assert.equal(legacyNear[0].id,verified.checkin_id);
+assert.equal(legacyNear[0].spot_id,near.id);
+assert.equal(legacyNear[0].user_id,a.id);
+assert.equal(legacyNear[0].latitude,near.latitude);
+assert.equal(legacyNear[0].longitude,near.longitude);
+// Rehearse a privacy-preserving emergency fallback, never restore the known
+// incoming-block leak. Policy-only change on this disposable database.
+must('start cruising before fallback rehearsal',await newA.rpc('start_skating_now'));
+const beforeFallback={spots:await legacyRows(a.c),presence:await cruisingRows(a.c),xp:await xp()};
+applyFixture('./spot-read-policy-emergency-fail-closed.sql');
+assert.equal((await legacyRows(b.c)).length,0);
+assert.equal((await spotRows(b.c)).length,0);
+assert.equal((await cruisingRows(b.c)).length,0);
+assert.equal((await legacyRows(c.c)).length,0);
+assert.deepEqual(await legacyRows(a.c),beforeFallback.spots);
+assert.deepEqual(await cruisingRows(a.c),beforeFallback.presence);
+assert.equal(await xp(),beforeFallback.xp);
+applyFixture('./spot-read-policy-proposal.sql');
+assert.equal((await legacyRows(b.c)).length,3);
+assert.equal((await cruisingRows(b.c)).length,1);
+assert.deepEqual(await legacyRows(a.c),beforeFallback.spots);
+assert.equal(await xp(),beforeFallback.xp);
+console.log('PASS: legacy selected-spot/time-window read and owner-only emergency policy fallback/recovery; no rows or XP lost.');
 console.log('PASS: actual Auth/RPC/PostgREST + PostGIS: location-free to verified selected spot, far/missing/invalid/anonymous denial, duplicate denied across Android/web RPCs, mode switch, exact peer readback, two 25-XP applied ledger rows and two visits; no production or device claim.');
