@@ -30,6 +30,14 @@ jobs:
           bash scripts/mission-native-qa/prepare-local.sh seed
       - name: Exercise real static web app with synthetic login
         run: bash scripts/mission-web-qa/run.sh
+      - name: Synthetic browser failure evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mission-progression-web-evidence
+          path: /tmp/skq-mission-web-evidence/
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Clean up isolated backend
         if: always()
         run: bash scripts/mission-native-qa/prepare-local.sh stop
