@@ -15,6 +15,7 @@ let mockHuntParams: {huntLat?:string;huntLng?:string} = {};
 
 jest.mock('expo-router', () => ({
   useLocalSearchParams:()=>mockHuntParams,
+  useRouter:()=>({setParams:jest.fn()}),
   useFocusEffect: (callback: () => void | (() => void)) => {
     const { useEffect } = require('react');
     useEffect(() => (mockMapFocused ? callback() : undefined), [callback, mockMapFocused]);

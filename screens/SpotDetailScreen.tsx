@@ -86,7 +86,8 @@ interface SpotSession {
 // requests from the previous spot can only update the unmounted content.
 const SpotDetailScreen = ({ route, navigation }: any) => {
   const spotId = normalizeSpotId(route?.params?.spotId);
-  return <SpotDetailContent key={spotId ?? 'invalid'} spotId={spotId} navigation={navigation} />;
+  const {user}=useAuthStore();
+  return <SpotDetailContent key={`${spotId ?? 'invalid'}:${user?.id ?? 'signed-out'}`} spotId={spotId} navigation={navigation} />;
 };
 
 const SpotDetailContent = memo(({ spotId, navigation }: any) => {

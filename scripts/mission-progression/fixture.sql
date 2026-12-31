@@ -48,3 +48,6 @@ create policy fixture_active_challenge_read on public.challenges for select to a
 alter table public.challenge_submissions enable row level security;
 create policy fixture_proof_read on public.challenge_submissions for select to authenticated using(true);
 grant select on public.challenges,public.challenge_submissions to authenticated;
+
+create table public.trick_dictionary(id uuid primary key default gen_random_uuid(),name text not null);
+insert into public.trick_dictionary(name) values('Ollie'),('Manual'),('Kickflip'),('Shove-it'),('Tre Flip'),('Tre Flip (360 Flip)');

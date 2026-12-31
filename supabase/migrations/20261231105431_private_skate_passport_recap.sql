@@ -24,7 +24,7 @@ begin
   coalesce((select floor(sum(s.active_seconds)::numeric/60) from own_sessions s where extract(month from s.ended_at at time zone 'UTC')=m.n),0)::int active_minutes from generate_series(1,12) m(n)),
  discoveries as (select d.* from private.hunt_discoveries d where d.user_id=u and d.discovered_at>=start_at and d.discovered_at<end_at)
  select jsonb_build_object('year',p_year,'sessions',(select count(*) from own_sessions),'active_minutes',(select coalesce(floor(sum(active_seconds)::numeric/60),0) from own_sessions),
- 'mapped_spots',(select count(*) from spot_counts),'verified_proofs',(select count(*) from distinct_proof),'distinct_tricks',(select count(distinct trick) from distinct_proof),
+ 'mapped_spots',(select count(*) from spot_counts),'verified_proofs',(select count(*) from distinct_proof),'distinct_tricks',(select count(distinct k) from distinct_proof dp cross join lateral private.canonical_proof_tricks(dp.trick) k),
  'crew_battle_votes',(select count(distinct battle_id) from public.crew_battle_votes where user_id=u and created_at>=start_at and created_at<end_at),
  'crew_territory_spots',(select count(distinct spot_id) from public.crew_territory_claims where user_id=u and created_at>=start_at and created_at<end_at),
  'hunt_stamps',(select count(*) from discoveries),'hunt_proofs',(select count(*) from private.hunt_discoveries d where d.user_id=u and exists(select 1 from public.challenge_completions cc where cc.user_id=u and cc.challenge_id=d.challenge_id and cc.completed and cc.verified and cc.completed_at>=start_at and cc.completed_at<end_at)),

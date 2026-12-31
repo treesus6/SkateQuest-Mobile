@@ -39,6 +39,8 @@ export default function MapScreen() {
   const mapRef = useRef<MapboxGLMap | null>(null);
   const markersRef = useRef<MapboxGLMarker[]>([]);
   const spotsRequestRef = useRef(0);
+  const locationRequestRef=useRef(0);
+  const hadHunt=useRef(Boolean(huntPoint));
   const moveReloadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [spots, setSpots] = useState<SkateSpot[]>([]);
   const [selectedSpot, setSelectedSpot] = useState<SkateSpot | null>(null);
@@ -73,11 +75,13 @@ export default function MapScreen() {
   }, []);
 
   const locateUser = useCallback(async () => {
+    const ticket=++locationRequestRef.current;
     setLocationLoading(true);
     setHuntArea(false);
     setError(null);
     try {
       const location = await getBrowserLocation();
+      if(ticket!==locationRequestRef.current)return false;
       const next: [number, number] = [location.longitude, location.latitude];
       setHasRealCenter(true);
       setCenter(next);
@@ -85,6 +89,7 @@ export default function MapScreen() {
       await loadSpots(next);
       return true;
     } catch (locationError) {
+      if(ticket!==locationRequestRef.current)return false;
       const message =
         locationError instanceof Error
           ? locationError.message
@@ -95,7 +100,7 @@ export default function MapScreen() {
       Logger.warn('Browser location failed', { message });
       return false;
     } finally {
-      setLocationLoading(false);
+      if(ticket===locationRequestRef.current)setLocationLoading(false);
     }
   }, [loadSpots]);
 
@@ -103,10 +108,11 @@ export default function MapScreen() {
     let active = true;
     const bootMapData = async () => {
       if(huntPoint){
+        ++locationRequestRef.current;setLocationLoading(false);hadHunt.current=true;
         setHuntArea(true);setHasRealCenter(true);setCenter(huntPoint);setError(null);
         mapRef.current?.flyTo({center:huntPoint,zoom:12});
         try{await loadSpots(huntPoint);}catch{if(active)setError('Could not load the hunt area. Try refreshing the map.');}
-      }else await locateUser();
+      }else if(hadHunt.current){hadHunt.current=false;}else await locateUser();
       if (active) setLoading(false);
     };
     void bootMapData();
@@ -114,6 +120,7 @@ export default function MapScreen() {
       active = false;
     };
   }, [locateUser,huntPoint,loadSpots]);
+  useEffect(()=>()=>{locationRequestRef.current++;spotsRequestRef.current++;},[]);
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
@@ -323,7 +330,7 @@ export default function MapScreen() {
         <MapButton label="Spot hunts" onPress={()=>router.push('/spot-hunts' as never)} accent={ACID} icon={<MapPin color={INK} size={21} strokeWidth={2.8}/>}/>
         <MapButton
           label="Use my location"
-          onPress={() => void locateUser()}
+          onPress={() => {if(huntPoint)router.setParams({huntLat:'',huntLng:''});void locateUser();}}
           accent={ACID}
           icon={
             locationLoading ? (

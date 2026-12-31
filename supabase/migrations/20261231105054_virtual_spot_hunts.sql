@@ -92,7 +92,7 @@ end; $$;
 
 create or replace function public.redeem_virtual_hunt_marker(p_token uuid,p_latitude double precision,p_longitude double precision,p_accuracy double precision,p_difficulty text)
 returns jsonb language plpgsql security definer set search_path='' as $$
-declare u uuid:=auth.uid(); m private.hunt_markers%rowtype; h private.virtual_spot_hunts%rowtype; found_challenge uuid; new_challenge uuid; title text; trick text; info text; reward int; level int;
+declare u uuid:=auth.uid(); m private.hunt_markers%rowtype; h private.virtual_spot_hunts%rowtype; found_challenge uuid; new_challenge uuid; title text; park_name text; trick text; info text; reward int; level int;
 begin
  if u is null then raise exception 'Authentication required'; end if;
  if p_difficulty is null or p_difficulty not in ('starter','advanced') then raise exception 'Choose a valid challenge level'; end if;
@@ -106,11 +106,12 @@ begin
  if m.expires_at<=now() or m.consumed_at is not null then raise exception 'Marker is invalid or expired'; end if;
  perform private.validate_hunt_location(p_latitude,p_longitude,p_accuracy,m.hunt_id);
  select * into h from private.virtual_spot_hunts where id=m.hunt_id;
- select s.name||' // FOUND' into title from public.skate_spots s where s.id=h.spot_id;
+ select s.name into park_name from public.skate_spots s where s.id=h.spot_id;
+ title:=park_name||' // FOUND';
  if p_difficulty='advanced' then trick:=h.advanced_trick;info:=h.advanced_description;reward:=125;level:=3;
  else trick:=h.starter_trick;info:=h.starter_description;reward:=75;level:=1; end if;
  insert into public.challenges(spot_id,challenger_id,status,title,description,trick,xp_reward,challenge_type,difficulty,active,starts_at,mission_category,template_key)
- values(h.spot_id,u,'pending',title,info||' Skate within park rules and your ability. Video proof must show the full trick or line at this park.',trick,reward,'SPOT_SPECIFIC',level,true,now(),'secret','virtual_hunt:'||h.id::text)
+ values(h.spot_id,u,'pending',title,info||' Required location: '||park_name||'. Skate within park rules and your ability. Video proof must clearly show the full trick or line at this named park.',trick,reward,'SPOT_SPECIFIC',level,true,now(),'secret','virtual_hunt:'||h.id::text)
  returning id into new_challenge;
  insert into private.hunt_discoveries(user_id,hunt_id,challenge_id,difficulty) values(u,h.id,new_challenge,p_difficulty);
  update private.hunt_markers set consumed_at=now() where token=p_token;
