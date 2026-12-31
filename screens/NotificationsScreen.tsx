@@ -72,39 +72,46 @@ function NotificationItem({ notification, onMarkAsRead, onDelete }: Notification
 
 export default function NotificationsScreen() {
   const { user } = useAuthStore();
-  const { notifications, unreadCount, loading, refreshNotifications, markAsRead, deleteNotification, markAllAsRead } = useNotificationStore();
+  return <AccountNotifications key={user?.id ?? "signed-out"} userId={user?.id} />;
+}
+
+function AccountNotifications({ userId }: { userId?: string }) {
+  const { accountId, notifications: cachedNotifications, unreadCount: cachedCount, loading, refreshNotifications, markAsRead, deleteNotification, markAllAsRead } = useNotificationStore();
+  const ownsInbox = !!userId && accountId === userId;
+  const notifications = ownsInbox ? cachedNotifications : [];
+  const unreadCount = ownsInbox ? cachedCount : 0;
   const [refreshing, setRefreshing] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!user?.id) return;
-    refreshNotifications(user.id).then(() => setErrorMessage(null)).catch(error => {
+    if (!userId) return;
+    refreshNotifications(userId).then(() => setErrorMessage(null)).catch(error => {
       Logger.error('Failed to refresh notifications', error);
       setErrorMessage('Could not load notifications. Try refreshing.');
     });
-  }, [user?.id, refreshNotifications]);
+  }, [userId, refreshNotifications]);
 
   const handleRefresh = useCallback(async () => {
-    if (!user?.id) return;
+    if (!userId) return;
     setRefreshing(true);
-    try { await refreshNotifications(user.id); setErrorMessage(null); }
+    try { await refreshNotifications(userId); setErrorMessage(null); }
     catch (error) { Logger.error('Failed to refresh notifications', error); setErrorMessage('Could not load notifications. Try refreshing.'); }
     finally { setRefreshing(false); }
-  }, [user?.id, refreshNotifications]);
+  }, [userId, refreshNotifications]);
 
   const handleMarkAsRead = useCallback(async (id: string) => {
     try { await markAsRead(id); setErrorMessage(null); } catch (error) { Logger.error('Failed to mark notification as read', error); setErrorMessage('Could not mark notification as read. Try again.'); }
   }, [markAsRead]);
 
   const handleDelete = useCallback(async (id: string) => {
-    if (!user?.id) return;
-    try { await deleteNotification(id, user.id); setErrorMessage(null); } catch (error) { Logger.error('Failed to delete notification', error); setErrorMessage('Could not delete notification. Try again.'); }
-  }, [deleteNotification, user?.id]);
+    if (!userId) return;
+    try { await deleteNotification(id, userId); setErrorMessage(null); } catch (error) { Logger.error('Failed to delete notification', error); setErrorMessage('Could not delete notification. Try again.'); }
+  }, [deleteNotification, userId]);
 
   const handleMarkAllAsRead = useCallback(async () => {
-    if (!user?.id || unreadCount === 0) return;
-    try { await markAllAsRead(user.id); setErrorMessage(null); } catch (error) { Logger.error('Failed to mark all as read', error); setErrorMessage('Could not mark all notifications as read. Try again.'); }
-  }, [user?.id, unreadCount, markAllAsRead]);
+    if (!userId || unreadCount === 0) return;
+    try { await markAllAsRead(userId); setErrorMessage(null); } catch (error) { Logger.error('Failed to mark all as read', error); setErrorMessage('Could not mark all notifications as read. Try again.'); }
+  }, [userId, unreadCount, markAllAsRead]);
 
   return (
     <SafeAreaView className="flex-1 bg-[#07090D]">

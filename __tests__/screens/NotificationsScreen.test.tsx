@@ -11,6 +11,7 @@ const notification = (id: string, read: boolean | null) => ({
 });
 beforeEach(() => {
   jest.restoreAllMocks();
+  useNotificationStore.getState().setAccount('owner');
   useNotificationStore.setState({ notifications: [], unreadCount: 0, loading: false });
   jest.spyOn(notificationsService, 'getNotifications').mockResolvedValue([notification('already read', true), notification('unread', null)]);
   jest.spyOn(notificationsService, 'getUnreadCount').mockResolvedValue(1);
@@ -42,3 +43,10 @@ it('keeps a failed delete visible, lets the user retry, and removes it only afte
   expect(view.queryByText('Could not delete notification. Try again.')).toBeNull();
   expect(deletion).toHaveBeenLastCalledWith('already read','owner');
 },20000);
+it('never renders another account cache even before an auth transition has cleared it', async () => {
+  useNotificationStore.getState().setAccount('second');
+  useNotificationStore.getState().addNotification({...notification('private second',false),user_id:'second'});
+  const view = await render(<NotificationsScreen />);
+  expect(view.queryByText('private second')).toBeNull();
+  expect(view.queryByText('1 new')).toBeNull();
+});

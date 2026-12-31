@@ -14,6 +14,8 @@ export interface Notification {
 }
 
 interface NotificationStoreState {
+  accountId: string | null;
+  setAccount: (userId: string | null) => void;
   notifications: Notification[];
   unreadCount: number;
   loading: boolean;
@@ -26,139 +28,147 @@ interface NotificationStoreState {
   setLoading: (loading: boolean) => void;
 }
 
-export const useNotificationStore = create<NotificationStoreState>((set, get) => ({
-  notifications: [],
-  unreadCount: 0,
-  loading: false,
+export const useNotificationStore = create<NotificationStoreState>((set, get) => {
+  let generation = 0;
+  let refreshSequence = 0;
+  let stopSubscription: (() => void) | undefined;
+  const isCurrent = (userId: string | null, epoch: number) => userId !== null && get().accountId === userId && generation === epoch;
+  return {
+    accountId: null,
+    setAccount: (userId) => {
+      if (get().accountId === userId) return;
+      generation++;
+      const stop = stopSubscription;
+      stopSubscription = undefined;
+      set({ accountId: userId, notifications: [], unreadCount: 0, loading: false });
+      stop?.();
+    },
+    notifications: [],
+    unreadCount: 0,
+    loading: false,
 
-  initialize: (userId: string) => {
-    set({ loading: true });
+    initialize: (userId: string) => {
+      if (get().accountId !== userId) return () => {};
+      stopSubscription?.();
+      const epoch = generation;
+      let disposed = false;
+      let channel: { unsubscribe: () => void } | null = null;
+      const cleanup = () => {
+        if (disposed) return;
+        disposed = true;
+        channel?.unsubscribe();
+        if (stopSubscription === cleanup) stopSubscription = undefined;
+      };
+      stopSubscription = cleanup;
+      void get().refreshNotifications(userId).catch(() => {});
+      notificationsService.subscribeToNotifications(userId, (notification: Notification) => {
+        if (!disposed && isCurrent(userId, epoch)) get().addNotification(notification);
+      }).then(sub => {
+        if (disposed || !isCurrent(userId, epoch)) sub.unsubscribe();
+        else channel = sub;
+      }).catch(error => Logger.error('Failed to subscribe to notifications', error));
+      return cleanup;
+    },
 
-    // Load initial notifications
-    notificationsService
-      .getNotifications(userId, 50)
-      .then(data => {
-        set({ notifications: data || [], loading: false });
-        Logger.info('Notifications loaded', { userId, count: data?.length || 0 });
-      })
-      .catch(error => {
-        Logger.error('Failed to load notifications', error);
-        set({ loading: false });
+    addNotification: (notification: Notification) => {
+      if (!get().accountId || notification.user_id !== get().accountId) return;
+      const current = get().notifications;
+      if (current.some(row => row.id === notification.id)) return;
+      set({
+        notifications: [notification, ...current],
+        unreadCount: get().unreadCount + (notification.read === true ? 0 : 1),
       });
+    },
 
-    // Get unread count
-    notificationsService
-      .getUnreadCount(userId)
-      .then(count => {
-        set({ unreadCount: count });
-      })
-      .catch(error => {
-        Logger.error('Failed to get unread count', error);
-      });
-
-    // Subscribe to real-time updates
-    let channel: { unsubscribe: () => void } | null = null;
-    notificationsService
-      .subscribeToNotifications(userId, (newNotification: Notification) => {
+    markAsRead: async (notificationId: string) => {
+      const { accountId, notifications } = get();
+      const epoch = generation;
+      if (!accountId || !notifications.some(row => row.id === notificationId && row.user_id === accountId)) return;
+      try {
+        await notificationsService.markAsRead(notificationId);
+        if (!isCurrent(accountId, epoch)) return;
         const current = get().notifications;
+        const wasUnread = current.some(n => n.id === notificationId && n.read !== true);
+        const updated = current.map(n => n.id === notificationId ? { ...n, read: true } : n);
         set({
-          notifications: [newNotification, ...current],
-          unreadCount: get().unreadCount + (newNotification.read === true ? 0 : 1),
+          notifications: updated,
+          unreadCount: Math.max(0, get().unreadCount - (wasUnread ? 1 : 0)),
         });
-        Logger.info('Real-time notification received', { type: newNotification.type });
-      })
-      .then(sub => {
-        channel = sub;
-      })
-      .catch(error => {
-        Logger.error('Failed to subscribe to notifications', error);
-      });
+        Logger.info('Notification marked as read', { notificationId });
+      } catch (error) {
+        Logger.error('Failed to mark notification as read', error);
+        throw error;
+      }
+    },
 
-    // Return cleanup function
-    return () => {
-      channel?.unsubscribe();
-    };
-  },
+    markAllAsRead: async (userId: string) => {
+      const epoch = generation;
+      if (!isCurrent(userId, epoch)) return;
+      try {
+        await notificationsService.markAllAsRead(userId);
+        if (!isCurrent(userId, epoch)) return;
+        const updated = get().notifications.map(n => ({
+          ...n,
+          read: true,
+        }));
+        set({
+          notifications: updated,
+          unreadCount: 0,
+        });
+        Logger.info('All notifications marked as read', { userId });
+      } catch (error) {
+        Logger.error('Failed to mark all notifications as read', error);
+        throw error;
+      }
+    },
 
-  addNotification: (notification: Notification) => {
-    const current = get().notifications;
-    set({
-      notifications: [notification, ...current],
-      unreadCount: get().unreadCount + (notification.read === true ? 0 : 1),
-    });
-  },
+    deleteNotification: async (notificationId: string, userId: string) => {
+      const epoch = generation;
+      if (!isCurrent(userId, epoch)) return;
+      try {
+        await notificationsService.deleteNotification(notificationId, userId);
+        if (!isCurrent(userId, epoch)) return;
+        const current = get().notifications;
+        const wasUnread = current.some(n => n.id === notificationId && n.user_id === userId && n.read !== true);
+        const updated = current.filter(n => n.id !== notificationId || n.user_id !== userId);
+        set({
+          notifications: updated,
+          unreadCount: Math.max(0, get().unreadCount - (wasUnread ? 1 : 0)),
+        });
+        Logger.info('Notification deleted', { notificationId });
+      } catch (error) {
+        Logger.error('Failed to delete notification', error);
+        throw error;
+      }
+    },
 
-  markAsRead: async (notificationId: string) => {
-    try {
-      await notificationsService.markAsRead(notificationId);
-      const current = get().notifications;
-      const wasUnread = current.some(n => n.id === notificationId && n.read !== true);
-      const updated = current.map(n => n.id === notificationId ? { ...n, read: true } : n);
-      set({
-        notifications: updated,
-        unreadCount: Math.max(0, get().unreadCount - (wasUnread ? 1 : 0)),
-      });
-      Logger.info('Notification marked as read', { notificationId });
-    } catch (error) {
-      Logger.error('Failed to mark notification as read', error);
-      throw error;
-    }
-  },
+    refreshNotifications: async (userId: string) => {
+      const epoch = generation;
+      if (!isCurrent(userId, epoch)) return;
+      const request = ++refreshSequence;
+      const current = () => isCurrent(userId, epoch) && request === refreshSequence;
+      try {
+        set({ loading: true });
+        const data = await notificationsService.getNotifications(userId, 50);
+        if (!current()) return;
+        const count = await notificationsService.getUnreadCount(userId);
+        if (!current()) return;
+        set({
+          notifications: (data || []).filter(row => row.user_id === userId),
+          unreadCount: count,
+          loading: false,
+        });
+        Logger.info('Notifications refreshed', { userId });
+      } catch (error) {
+        if (!current()) return;
+        Logger.error('Failed to refresh notifications', error);
+        set({ loading: false });
+        throw error;
+      }
+    },
 
-  markAllAsRead: async (userId: string) => {
-    try {
-      await notificationsService.markAllAsRead(userId);
-      const updated = get().notifications.map(n => ({
-        ...n,
-        read: true,
-      }));
-      set({
-        notifications: updated,
-        unreadCount: 0,
-      });
-      Logger.info('All notifications marked as read', { userId });
-    } catch (error) {
-      Logger.error('Failed to mark all notifications as read', error);
-      throw error;
-    }
-  },
-
-  deleteNotification: async (notificationId: string, userId: string) => {
-    try {
-      await notificationsService.deleteNotification(notificationId, userId);
-      const current = get().notifications;
-      const wasUnread = current.some(n => n.id === notificationId && n.user_id === userId && n.read !== true);
-      const updated = current.filter(n => n.id !== notificationId || n.user_id !== userId);
-      set({
-        notifications: updated,
-        unreadCount: Math.max(0, get().unreadCount - (wasUnread ? 1 : 0)),
-      });
-      Logger.info('Notification deleted', { notificationId });
-    } catch (error) {
-      Logger.error('Failed to delete notification', error);
-      throw error;
-    }
-  },
-
-  refreshNotifications: async (userId: string) => {
-    try {
-      set({ loading: true });
-      const data = await notificationsService.getNotifications(userId, 50);
-      const count = await notificationsService.getUnreadCount(userId);
-      set({
-        notifications: data || [],
-        unreadCount: count,
-        loading: false,
-      });
-      Logger.info('Notifications refreshed', { userId });
-    } catch (error) {
-      Logger.error('Failed to refresh notifications', error);
-      set({ loading: false });
-      throw error;
-    }
-  },
-
-  setLoading: (loading: boolean) => {
-    set({ loading });
-  },
-}));
+    setLoading: (loading: boolean) => {
+      set({ loading });
+    },
+  };
+});

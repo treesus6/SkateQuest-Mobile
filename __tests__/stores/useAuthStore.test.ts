@@ -425,3 +425,14 @@ describe('useAuthStore', () => {
     });
   });
 });
+
+it('clears the notification cache synchronously when auth changes or signs out', () => {
+  const {useNotificationStore} = require('../../stores/useNotificationStore');
+  useAuthStore.setState({user: {id:'first'} as any});
+  useNotificationStore.getState().addNotification({id:'private',user_id:'first',title:'Private',type:'system',read:false,created_at:'2026-01-01'});
+  expect(useNotificationStore.getState().unreadCount).toBe(1);
+  useAuthStore.setState({user: {id:'second'} as any});
+  expect(useNotificationStore.getState()).toMatchObject({accountId:'second',notifications:[],unreadCount:0});
+  useAuthStore.setState({user:null});
+  expect(useNotificationStore.getState()).toMatchObject({accountId:null,notifications:[],unreadCount:0});
+});

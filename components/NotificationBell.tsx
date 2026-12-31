@@ -1,6 +1,7 @@
 import React from 'react';
 import { View, Text, TouchableOpacity } from 'react-native';
 import { Bell } from 'lucide-react-native';
+import { useAuthStore } from '../stores/useAuthStore';
 import { useNotificationStore } from '../stores/useNotificationStore';
 
 interface NotificationBellProps {
@@ -8,7 +9,8 @@ interface NotificationBellProps {
 }
 
 export default function NotificationBell({ onPress }: NotificationBellProps) {
-  const { unreadCount } = useNotificationStore();
+  const userId = useAuthStore(state => state.user?.id);
+  const unreadCount = useNotificationStore(state => userId && state.accountId === userId ? state.unreadCount : 0);
 
   return (
     <TouchableOpacity onPress={onPress} className="relative p-2">
