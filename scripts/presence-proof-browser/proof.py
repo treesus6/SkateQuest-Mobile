@@ -105,6 +105,58 @@ try:
         snapshot(peer, "browser-peer-visible")
         readback("peer-visible")
 
+        # Deliberate browser-only transport fault for the peer's feed. The owner
+        # remains active on real local PostgREST, and no backend/RLS is changed.
+        # The next actual polling request must fail, and cached peer info must
+        # disappear rather than being shown as current or genuinely empty.
+        failed_feed = []
+        def fail_feed(route):
+            u = urlparse(route.request.url)
+            assert u.hostname == "127.0.0.1" and u.port == 54321
+            failed_feed.append(u.path)
+            route.abort("failed")
+        feed_pattern = API + "/rest/v1/live_checkins?*"
+        peer.route(feed_pattern, fail_feed)
+        expect(peer.get_by_text("Could not refresh the live scene.", exact=True)).to_be_visible(timeout=65000)
+        assert failed_feed, "No actual browser feed request intercepted"
+        expect(peer.get_by_text("@sq_native_skater", exact=True)).to_have_count(0)
+        expect(peer.get_by_text("Out skating · location not shared", exact=True)).to_have_count(0)
+        expect(peer.get_by_text("The scene is quiet", exact=True)).to_have_count(0)
+        expect(peer.get_by_text("Live scene unavailable", exact=True)).to_be_visible()
+        expect(peer.get_by_role("button", name="I'm skating now")).to_be_enabled()
+        snapshot(peer, "browser-peer-feed-error")
+        # Independent authenticated REST proves the owner is actually still live.
+        readback("peer-visible")
+        peer.unroute(feed_pattern, fail_feed)
+        peer.get_by_text("Retry live status", exact=True).click()
+        peer_visible(peer)
+        expect(peer.get_by_text("Live scene unavailable", exact=True)).to_have_count(0)
+        snapshot(peer, "browser-peer-feed-recovered")
+
+        # Independent own-status request fault: do not allow an unconfirmed
+        # start/stop; the known-visible peer feed is still readable.
+        failed_own = []
+        def fail_own(route):
+            u = urlparse(route.request.url)
+            assert u.hostname == "127.0.0.1" and u.port == 54321
+            if "user_id=eq." in u.query:
+                failed_own.append(u.path)
+                route.abort("failed")
+            else:
+                route.continue_()
+        own_pattern = API + "/rest/v1/skating_now?*"
+        peer.route(own_pattern, fail_own)
+        expect(peer.get_by_text("Could not confirm your current skating status.", exact=True)).to_be_visible(timeout=65000)
+        assert failed_own, "No actual own status browser request intercepted"
+        expect(peer.get_by_role("button", name="Skating status unavailable")).to_be_disabled()
+        peer_visible(peer)
+        snapshot(peer, "browser-peer-own-error")
+        peer.unroute(own_pattern, fail_own)
+        peer.get_by_text("Retry live status", exact=True).click()
+        expect(peer.get_by_role("button", name="I'm skating now")).to_be_enabled(timeout=45000)
+        expect(peer.get_by_text("Could not confirm your current skating status.", exact=True)).to_have_count(0)
+        snapshot(peer, "browser-peer-own-recovered")
+
         a.close()
         a, owner = login(browser, STATE["skater"])
         live(owner)
@@ -125,6 +177,6 @@ try:
         a.close()
         b.close()
         browser.close()
-    print("PASS actual browser UI presence start, peer visibility, separate fresh login, stop and peer polling; real disposable Auth readback, no spot or XP.")
+    print("PASS actual browser UI presence start, peer visibility, injected transport failures, explicit recovery, separate fresh login, stop and peer polling; real disposable Auth readback, no spot or XP.")
 finally:
     server.shutdown()
