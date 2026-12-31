@@ -92,8 +92,20 @@ try {
  const read=await fetch(first.video_url);assert(read.ok);console.log('PASS cross-account owner RLS, real Storage and feed persistence');
  // First test the actual branded Google Chrome browser with its normal codec support.
  await open(chromium,{viewport:{width:900,height:800}},actors[0],async page=>{await playback(page,'QA WebKit QuickTime',second);},{channel:'chrome'});
- // Bundled Chromium previously failed on MOV; preserve the explicit capability check and real decode attempt.
+ // The bundled Chromium build demonstrably lacks H.264. Exercise the actual
+ // player on the same MOV rather than skipping it or pretending it decodes.
  await open(chromium,{viewport:{width:900,height:800}},actors[0],async page=>{
- await playback(page,'QA WebKit QuickTime',second);
+ await page.getByText('QA WebKit QuickTime',{exact:true}).waitFor();
+ const card=page.getByText('QA WebKit QuickTime',{exact:true}).locator('xpath=ancestor::div[.//*[text()="WATCH IN APP"]][1]');
+ await card.getByText('WATCH IN APP',{exact:true}).click();
+ await page.getByText('This clip couldn’t play on this device. Try another browser or an H.264 MP4 version.',{exact:true}).waitFor();
+ assert.equal(await page.locator('video').count(),0);
+ await page.getByText('CLOSE PLAYER',{exact:true}).click();
+ await page.getByText('QA WebKit QuickTime',{exact:true}).waitFor();
+ assert.equal(await page.getByText('This clip couldn’t play on this device. Try another browser or an H.264 MP4 version.',{exact:true}).count(),0);
+ await playback(page,'QA Chromium WebM',first);
+ await pick(page,'clip.mov','QA unsupported preview only');
+ await page.getByText('This device couldn’t preview the clip. For the widest playback support, choose an H.264 MP4.',{exact:true}).waitFor();
+ console.log('PASS genuine unsupported-codec feed and preview feedback; close recovery and playable WebM preserved');
  });
 }finally{await new Promise(ok=>server.close(ok));}
