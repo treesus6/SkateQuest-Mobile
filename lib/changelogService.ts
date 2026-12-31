@@ -2,20 +2,33 @@ import { supabase } from './supabase';
 import { Logger } from './logger';
 import { ServiceError } from './serviceError';
 
-interface Changelog {
+export interface Changelog {
   id: string;
   version: string;
-  title: string;
-  description?: string;
-  release_notes?: string;
+  title: string | null;
+  body: string | null;
+  published_at: string | null;
+  description?: string | null;
+  release_notes?: string | null;
   features?: string[];
   bug_fixes?: string[];
   known_issues?: string[];
-  release_date: string;
-  released_by?: string;
-  platform: string[];
-  is_critical: boolean;
-  created_at: string;
+  release_date?: string | null;
+  is_critical?: boolean;
+  released_by?: string | null;
+  platform?: string[];
+  created_at?: string;
+}
+
+const canonicalFields = 'id,version,title,body,published_at';
+const structuredFields = `${canonicalFields},description,release_notes,features,bug_fixes,known_issues,release_date,is_critical,platform,created_at` as const;
+
+// The Dec 30 additive migration restores structured notes. Older environments
+// may still have only the canonical columns. Retry only an undefined column;
+// do not disguise permission, transport or missing-table failures as empty data.
+async function readCompatible<T>(run: (fields: typeof canonicalFields | typeof structuredFields) => PromiseLike<{ data: T | null; error: { code?: string } | null }>) {
+  const result = await run(structuredFields);
+  return result.error?.code === '42703' ? await run(canonicalFields) : result;
 }
 
 export const changelogService = {
@@ -25,12 +38,13 @@ export const changelogService = {
 
   async getLatestChangelog(): Promise<Changelog | null> {
     try {
-      const { data, error } = await supabase
+      const { data, error } = await readCompatible<Changelog>(fields => supabase
         .from('changelogs')
-        .select('*')
-        .order('release_date', { ascending: false })
+        .select(fields)
+        .order('published_at', { ascending: false, nullsFirst: false })
         .limit(1)
-        .single();
+        .single()
+        .overrideTypes<Changelog, { merge: false }>());
 
       if (error && error.code !== 'PGRST116') throw error;  // 116 = no rows
       return data || null;
@@ -42,11 +56,12 @@ export const changelogService = {
 
   async getMostRecentChangelogs(limit: number = 10): Promise<Changelog[]> {
     try {
-      const { data, error } = await supabase
+      const { data, error } = await readCompatible<Changelog[]>(fields => supabase
         .from('changelogs')
-        .select('*')
-        .order('release_date', { ascending: false })
-        .limit(limit);
+        .select(fields)
+        .order('published_at', { ascending: false, nullsFirst: false })
+        .limit(limit)
+        .overrideTypes<Changelog[], { merge: false }>());
 
       if (error) throw error;
       return data || [];
@@ -58,11 +73,12 @@ export const changelogService = {
 
   async getChangelogByVersion(version: string): Promise<Changelog | null> {
     try {
-      const { data, error } = await supabase
+      const { data, error } = await readCompatible<Changelog>(fields => supabase
         .from('changelogs')
-        .select('*')
+        .select(fields)
         .eq('version', version)
-        .single();
+        .single()
+        .overrideTypes<Changelog, { merge: false }>());
 
       if (error && error.code !== 'PGRST116') throw error;  // 116 = no rows
       return data || null;
@@ -77,19 +93,20 @@ export const changelogService = {
       // Get the release date of the specified version
       const { data: versionData, error: versionError } = await supabase
         .from('changelogs')
-        .select('release_date')
+        .select('published_at')
         .eq('version', version)
         .single();
 
       if (versionError) throw versionError;
-      if (!versionData) throw new Error('Version not found');
+      if (!versionData?.published_at) throw new Error('Version publication date not available');
 
       // Get all changelogs after that date
-      const { data, error } = await supabase
+      const { data, error } = await readCompatible<Changelog[]>(fields => supabase
         .from('changelogs')
-        .select('*')
-        .gt('release_date', versionData.release_date)
-        .order('release_date', { ascending: false });
+        .select(fields)
+        .gt('published_at', versionData.published_at)
+        .order('published_at', { ascending: false, nullsFirst: false })
+        .overrideTypes<Changelog[], { merge: false }>());
 
       if (error) throw error;
       return data || [];
