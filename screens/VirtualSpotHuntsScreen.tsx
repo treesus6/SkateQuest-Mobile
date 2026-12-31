@@ -47,7 +47,7 @@ export default function VirtualSpotHuntsScreen() {
     try {
       const result = await virtualSpotHuntService.list();
       if (seq === sequence.current && current.current === user) setHunts(result);
-    } catch (e) {
+    } catch {
       if (seq === sequence.current && current.current === user) {
         setHunts([]);
         setError('Could not load the spot hunts. Try again.');
