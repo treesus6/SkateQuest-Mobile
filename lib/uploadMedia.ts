@@ -4,17 +4,44 @@ import { Platform } from 'react-native';
 
 export type UploadBucket = 'quest-proofs' | 'skatetv-clips' | 'user-avatars' | 'spot-photos';
 
+type PickedVideoMetadata = { mimeType?: string | null; fileName?: string | null };
+
+const skateTVVideoTypes: Record<string, { ext: string; mime: string }> = {
+  'video/mp4': { ext: 'mp4', mime: 'video/mp4' },
+  'video/x-m4v': { ext: 'm4v', mime: 'video/mp4' },
+  'video/quicktime': { ext: 'mov', mime: 'video/quicktime' },
+  'video/mov': { ext: 'mov', mime: 'video/mov' },
+  'video/webm': { ext: 'webm', mime: 'video/webm' },
+};
+
+const skateTVExtensions: Record<string, string> = {
+  mp4: 'video/mp4', m4v: 'video/x-m4v', mov: 'video/quicktime', webm: 'video/webm',
+};
+
+function skateTVFormat(uri: string, blobType?: string, metadata?: PickedVideoMetadata) {
+  const declared = [blobType, metadata?.mimeType]
+    .map(value => value?.split(';')[0].trim().toLowerCase())
+    .find(value => value && value !== 'application/octet-stream');
+  const ext = (metadata?.fileName || uri).split(/[?#]/)[0].split('.').pop()?.toLowerCase() || '';
+  const key = declared || (Object.prototype.hasOwnProperty.call(skateTVExtensions, ext) ? skateTVExtensions[ext] : '');
+  const format = Object.prototype.hasOwnProperty.call(skateTVVideoTypes, key) ? skateTVVideoTypes[key] : undefined;
+  if (!format) throw new Error('Choose an MP4, MOV or WebM video. For the widest playback support, use H.264 MP4.');
+  return format;
+}
+
 export async function uploadMedia(
   uri: string,
   bucket: UploadBucket,
   folder: string,
-  userId: string
-): Promise<{ url: string | null; error: string | null }> {
+  userId: string,
+  metadata?: PickedVideoMetadata
+): Promise<{ url: string | null; error: string | null; path?: string }> {
   try {
     const webResponse = Platform.OS === 'web' ? await fetch(uri) : null;
     if (webResponse && !webResponse.ok) throw new Error('The selected proof could not be read.');
     const webBlob = webResponse ? await webResponse.blob() : null;
-    const ext =
+    const videoFormat = bucket === 'skatetv-clips' ? skateTVFormat(uri, webBlob?.type, metadata) : null;
+    const ext = videoFormat?.ext ||
       webBlob?.type.split('/')[1]?.replace('quicktime', 'mov') ||
       uri.split(/[?#]/)[0].split('.').pop()?.toLowerCase() ||
       'jpg';
@@ -38,7 +65,7 @@ export async function uploadMedia(
     const { data: _data, error } = await supabase.storage
       .from(bucket)
       .upload(filename, webBlob ?? byteArray!, {
-        contentType: webBlob?.type || contentType,
+        contentType: videoFormat?.mime || webBlob?.type || contentType,
         upsert: false,
       });
 
@@ -48,7 +75,7 @@ export async function uploadMedia(
     }
 
     const { data: urlData } = supabase.storage.from(bucket).getPublicUrl(filename);
-    return { url: urlData.publicUrl, error: null };
+    return { url: urlData.publicUrl, error: null, ...(videoFormat ? { path: filename } : {}) };
   } catch (err: any) {
     console.error('Upload failed:', err);
     return { url: null, error: err.message || 'Upload failed' };
@@ -59,8 +86,35 @@ export async function uploadQuestProof(uri: string, questId: string, userId: str
   return uploadMedia(uri, 'quest-proofs', `quest-${questId}`, userId);
 }
 
-export async function uploadSkateTVClip(uri: string, userId: string) {
-  return uploadMedia(uri, 'skatetv-clips', 'clips', userId);
+export async function uploadSkateTVClip(uri: string, userId: string, metadata?: PickedVideoMetadata) {
+  return uploadMedia(uri, 'skatetv-clips', 'clips', userId, metadata);
+}
+
+// Delete only after a definitive database rejection. An interrupted HTTP response
+// may hide a successful insert; deleting its media would break the live clip.
+export async function postSkateTVClip(
+  uri: string,
+  userId: string,
+  details: { title: string; trick_name: string | null; park_name: string | null },
+  metadata?: PickedVideoMetadata
+) {
+  const upload = await uploadSkateTVClip(uri, userId, metadata);
+  if (upload.error || !upload.url) return { error: upload.error || 'Video upload failed.' };
+  const uncertain = 'Could not confirm the post. Refresh SkateTV before retrying to avoid a duplicate.';
+  try {
+    const { error } = await supabase.from('skatetv_clips').insert({
+      ...details, user_id: userId, video_url: upload.url, thumbnail_url: null,
+      likes: 0, views: 0, featured: false,
+    });
+    if (!error) return { error: null };
+    if (upload.path && /^(22[A-Z0-9]{3}|23[A-Z0-9]{3}|42501)$/.test(error.code || '')) {
+      const { error: cleanupError } = await supabase.storage.from('skatetv-clips').remove([upload.path]);
+      return { error: cleanupError ? 'Post rejected; uploaded video could not be cleaned up. Please contact support.' : 'Post rejected. Your uploaded video was removed; please try again.' };
+    }
+    return { error: uncertain };
+  } catch {
+    return { error: uncertain };
+  }
 }
 
 export async function uploadAvatar(uri: string, userId: string) {

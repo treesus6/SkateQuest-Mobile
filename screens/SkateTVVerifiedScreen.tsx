@@ -30,7 +30,7 @@ import {
   X,
 } from 'lucide-react-native';
 import { supabase } from '../lib/supabase';
-import { uploadSkateTVClip } from '../lib/uploadMedia';
+import { postSkateTVClip } from '../lib/uploadMedia';
 import { useAuthStore } from '../stores/useAuthStore';
 import { ResizeMode, Video } from '../components/VideoPlayer';
 
@@ -87,7 +87,9 @@ export default function SkateTVVerifiedScreen() {
 
   const [uploadModal, setUploadModal] = useState(false);
   const [uploading, setUploading] = useState(false);
-  const [uploadVideo, setUploadVideo] = useState<string | null>(null);
+  const [uploadAsset, setUploadAsset] = useState<ImagePicker.ImagePickerAsset | null>(null);
+  const uploadVideo = uploadAsset?.uri ?? null;
+  const [uploadMessage, setUploadMessage] = useState<string | null>(null);
   const [uploadTitle, setUploadTitle] = useState('');
   const [uploadTrick, setUploadTrick] = useState('');
   const [uploadPark, setUploadPark] = useState('');
@@ -186,28 +188,39 @@ export default function SkateTVVerifiedScreen() {
   };
 
   const pickVideo = async () => {
-    if (Platform.OS === 'ios') {
-      const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (status !== 'granted') {
-        Alert.alert('Permission required', 'Allow media access to choose a real video clip.');
-        return;
+    setUploadMessage(null);
+    try {
+      if (Platform.OS === 'ios') {
+        const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (status !== 'granted') {
+          setUploadMessage('Allow media access to choose a real video clip.');
+          return;
+        }
       }
-    }
 
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Videos,
-      allowsEditing: true,
-      quality: 0.8,
-      videoMaxDuration: 60,
-    });
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ImagePicker.MediaTypeOptions.Videos,
+        allowsEditing: Platform.OS !== 'web',
+        quality: 0.8,
+        videoMaxDuration: 60,
+      });
 
-    if (!result.canceled && result.assets?.[0]?.uri) {
-      setUploadVideo(result.assets[0].uri);
+      if (!result.canceled && result.assets?.[0]?.uri) {
+        const asset = result.assets[0];
+        if (asset.duration != null && asset.duration > 60_000) {
+          setUploadMessage('Choose a clip no longer than 60 seconds.');
+          return;
+        }
+        setUploadAsset(asset);
+      }
+    } catch {
+      setUploadMessage('Could not open your videos. Try choosing an MP4, MOV or WebM file again.');
     }
   };
 
   const resetUpload = () => {
-    setUploadVideo(null);
+    setUploadAsset(null);
+    setUploadMessage(null);
     setUploadTitle('');
     setUploadTrick('');
     setUploadPark('');
@@ -228,22 +241,14 @@ export default function SkateTVVerifiedScreen() {
     }
 
     setUploading(true);
+    setUploadMessage(null);
     try {
-      const { url, error: uploadError } = await uploadSkateTVClip(uploadVideo, user.id);
-      if (uploadError || !url) throw new Error(uploadError || 'Video upload failed.');
-
-      const { error } = await supabase.from('skatetv_clips').insert({
-        user_id: user.id,
-        video_url: url,
-        thumbnail_url: null,
+      const { error } = await postSkateTVClip(uploadVideo, user.id, {
         title: uploadTitle.trim(),
         trick_name: uploadTrick.trim() || null,
         park_name: uploadPark.trim() || null,
-        likes: 0,
-        views: 0,
-        featured: false,
-      });
-      if (error) throw error;
+      }, uploadAsset ?? undefined);
+      if (error) throw new Error(error);
 
       setUploadModal(false);
       resetUpload();
@@ -251,7 +256,7 @@ export default function SkateTVVerifiedScreen() {
       await loadClips();
       Alert.alert('Clip posted', 'Your real clip is live on SkateTV.');
     } catch (error: any) {
-      Alert.alert('Upload failed', error?.message || 'Please try again.');
+      setUploadMessage(error?.message || 'Upload failed. Please try again.');
     } finally {
       setUploading(false);
     }
@@ -492,9 +497,11 @@ export default function SkateTVVerifiedScreen() {
                 <Upload color={INK} size={25} strokeWidth={2.8} />
                 <View style={s.videoPickerCopy}>
                   <Text style={s.videoPickerTitle}>{uploadVideo ? 'VIDEO SELECTED' : 'CHOOSE A REAL SKATE VIDEO'}</Text>
-                  <Text style={s.videoPickerText}>{uploadVideo ? 'Tap to choose a different clip.' : 'Video only • up to 60 seconds.'}</Text>
+                  <Text style={s.videoPickerText}>{uploadVideo ? 'Tap to choose a different clip.' : 'Up to 60 seconds • MP4, MOV or WebM • H.264 MP4 recommended.'}</Text>
                 </View>
               </TouchableOpacity>
+
+              {uploadMessage ? <Text accessibilityRole="alert" style={s.uploadMessage}>{uploadMessage}</Text> : null}
 
               <Text style={s.label}>TITLE *</Text>
               <TextInput style={s.input} placeholder="What happened in this clip?" placeholderTextColor="#858780" value={uploadTitle} onChangeText={setUploadTitle} maxLength={120} />
@@ -600,6 +607,7 @@ const s = StyleSheet.create({
   disabled: { opacity: 0.45 },
 
   modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.8)', justifyContent: 'flex-end' },
+  uploadMessage: { color: INK, fontSize: 14, fontWeight: '700', marginBottom: 12 },
   modalCard: { maxHeight: '92%', backgroundColor: PAPER, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: 2, borderBottomWidth: 0, borderColor: INK, paddingHorizontal: 16, paddingBottom: 26 },
   modalHandle: { width: 48, height: 5, borderRadius: 999, backgroundColor: '#C6C0B6', alignSelf: 'center', marginTop: 9, marginBottom: 13 },
   modalHeader: { flexDirection: 'row', alignItems: 'center', gap: 9 },
