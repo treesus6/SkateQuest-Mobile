@@ -1,0 +1,65 @@
+name: Signed Android SkateTV picker and peer feed QA
+on:
+  push:
+    branches: [qa/skatetv-upload-native-20261231]
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    env:
+      CI: '1'
+      GRADLE_USER_HOME: /tmp/skq-proof-gradle
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.22.1'
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.79.0
+      - name: Install deps and local QA tools
+        run: |
+          npm ci
+          npm install --global eas-cli
+          command -v psql && command -v ffmpeg || { sudo apt-get update -qq; sudo apt-get install -y postgresql-client ffmpeg; }
+      - name: Prepare local throwaway backend
+        run: bash scripts/skatetv-native-qa/prepare-local.sh init
+      - name: Build signed QA APK locally only, using frozen existing signer
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          EXPO_PUBLIC_MAPBOX_ACCESS_TOKEN: ${{ secrets.EXPO_PUBLIC_MAPBOX_ACCESS_TOKEN }}
+          MAPBOX_DOWNLOADS_TOKEN: ${{ secrets.MAPBOX_DOWNLOADS_TOKEN }}
+        run: bash scripts/skatetv-native-qa/build-qa.sh
+      - name: Seed isolated SkateTV catalog and synthetic actors
+        run: bash scripts/skatetv-native-qa/prepare-local.sh seed
+      - name: Enable KVM
+        run: test -e /dev/kvm && sudo chmod 666 /dev/kvm
+      - name: Signed app UI and backend readback
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 3072M
+          heap-size: 512M
+          script: bash scripts/skatetv-native-qa/run-native.sh
+      - name: Synthetic hierarchy and signed QA evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: skatetv-native-evidence
+          path: /tmp/skq-skatetv-native-evidence/
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Destroy isolated backend only
+        if: always()
+        run: bash scripts/skatetv-native-qa/prepare-local.sh stop
