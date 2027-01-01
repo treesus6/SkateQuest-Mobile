@@ -14,7 +14,7 @@ export default function ModerationQueueScreen() {
   if (loading) return <ActivityIndicator accessibilityLabel="Checking moderator access" size="large" />;
   if (!user || user.app_metadata?.role !== 'admin') {
     return (
-      <SafeAreaView className="flex-1 bg-[#07090D] p-5 justify-center">
+      <SafeAreaView style={{ backgroundColor: '#07090D' }} className="flex-1 bg-[#07090D] p-5 justify-center">
         <Card>
           <Text className="text-white text-lg font-bold">Access Denied</Text>
           <Text className="text-gray-400 mt-2">This screen is for moderators only.</Text>
@@ -112,7 +112,7 @@ function AdminReportQueue({ adminId, onBack }: { adminId: string; onBack: () => 
   };
 
   return (
-    <SafeAreaView className="flex-1 bg-[#07090D]">
+    <SafeAreaView style={{ backgroundColor: '#07090D' }} className="flex-1 bg-[#07090D]">
       <View className="px-5 py-4">
         <Pressable accessibilityRole="button" onPress={onBack}><Text className="text-brand-terracotta py-2">Back</Text></Pressable>
         <Text className="text-white text-2xl font-bold">User Reports</Text>
@@ -178,4 +178,3 @@ function AdminReportQueue({ adminId, onBack }: { adminId: string; onBack: () => 
     </SafeAreaView>
   );
 }
-

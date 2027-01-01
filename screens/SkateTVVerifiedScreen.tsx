@@ -33,6 +33,7 @@ import { supabase } from '../lib/supabase';
 import { uploadSkateTVClip } from '../lib/uploadMedia';
 import { useAuthStore } from '../stores/useAuthStore';
 import { ResizeMode, Video } from '../components/VideoPlayer';
+import { SkateTVClipReport } from '../components/SkateTVClipReport';
 
 interface Clip {
   id: string;
@@ -438,6 +439,9 @@ export default function SkateTVVerifiedScreen() {
                       <Text style={s.watchText}>{playing ? 'CLOSE PLAYER' : 'WATCH IN APP'}</Text>
                     </TouchableOpacity>
                   </View>
+                  {user?.id && item.user_id && user.id !== item.user_id ? (
+                    <SkateTVClipReport key={user.id + ':' + item.id} actorId={user.id} clip={item} />
+                  ) : null}
                 </View>
               </View>
             );

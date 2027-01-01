@@ -73,3 +73,18 @@ it('requires exact clip and intended state readback, including missing backend',
   await expect(moderationService.getClipModeration('owner',clipReport)).rejects.toEqual({code:'PGRST202'});
 });
 
+
+it('confirms only the report for the exact owner and clip, refusing old RPC owner-only dedupe', async () => {
+  const clip = {id:'clip-id',user_id:'other'};
+  const exact = {id:'report-id',reporter_id:'owner',reported_user_id:'other',context:'skatetv_clip',context_id:'clip-id'};
+  mockRpc.mockResolvedValue({data:'report-id',error:null});
+  chain.single.mockResolvedValueOnce({data:exact,error:null});
+  await expect(moderationService.reportSkateTVClip('owner',clip,'spam','  details  ')).resolves.toBe('report-id');
+  expect(mockRpc).toHaveBeenCalledWith('report_user',{p_reporter_id:'owner',p_reported_user_id:'other',p_report_type:'spam',p_reason:'details',p_context:'skatetv_clip',p_context_id:'clip-id'});
+  expect(chain.eq.mock.calls).toEqual([['id','report-id'],['reporter_id','owner']]);
+  chain.single.mockResolvedValueOnce({data:{...exact,context_id:'other-clip'},error:null});
+  await expect(moderationService.reportSkateTVClip('owner',clip,'spam','details')).rejects.toThrow('specific clip report');
+  await expect(moderationService.reportSkateTVClip('different',clip,'spam','details')).rejects.toThrow('Sign in again');
+  await expect(moderationService.reportSkateTVClip('owner',{...clip,user_id:'owner'},'spam','details')).rejects.toThrow();
+  expect(mockRpc).toHaveBeenCalledTimes(2);
+});

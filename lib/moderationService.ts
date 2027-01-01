@@ -88,6 +88,34 @@ export const moderationService = {
     }
   },
 
+  // The legacy RPC may return a pending report for another clip by the same
+  // skater. Never show success until the exact clip report is read back.
+  async reportSkateTVClip(
+    reporterId: string,
+    clip: { id: string; user_id: string },
+    reportType: UserReport['report_type'],
+    reason: string
+  ): Promise<string> {
+    if (!reporterId || !clip.id || !clip.user_id || reporterId === clip.user_id ||
+        !reason.trim() || reason.trim().length > 500) {
+      throw new Error('A specific clip and a report reason are required');
+    }
+    const { data: auth, error: authError } = await supabase.auth.getUser();
+    if (authError || auth.user?.id !== reporterId) throw new Error('Sign in again to report this clip');
+    const id = await moderationService.reportUser(
+      reporterId, clip.user_id, reportType, reason.trim(), 'skatetv_clip', clip.id
+    );
+    const { data, error } = await supabase.from('user_reports')
+      .select('id,reporter_id,reported_user_id,context,context_id')
+      .eq('id', id).eq('reporter_id', reporterId).single();
+    if (error || !data || data.id !== id || data.reporter_id !== reporterId ||
+        data.reported_user_id !== clip.user_id || data.context !== 'skatetv_clip' ||
+        data.context_id !== clip.id) {
+      throw new Error('The specific clip report was not confirmed');
+    }
+    return id;
+  },
+
   async getUserReports(userId: string): Promise<UserReport[]> {
     try {
       const { data, error } = await supabase
@@ -336,4 +364,3 @@ export const rateLimitService = {
     }
   },
 };
-
