@@ -466,7 +466,9 @@ def main():
     checkpoint('native-video-selected')
     title_input('QA%sNative%sMP4')
     tap_visible_action('UPLOAD REAL CLIP',scroll=True)
-    wait('Your real clip is live on SkateTV.',attempts=40)
+    # The current app confirms storage/row save, not unconditional public visibility.
+    wait('Clip saved',attempts=40)
+    wait('Your upload was confirmed. Visibility depends on moderation.',attempts=10)
     checkpoint('native-post-success')
     readback('owner')
     tap('OK',kind='dialog',attempts=5)
