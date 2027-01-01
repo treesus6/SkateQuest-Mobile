@@ -95,3 +95,11 @@ export async function getBrowserLocation(timeout = 30000): Promise<BrowserCoordi
     throw toBrowserLocationError(secondError as GeolocationPositionError);
   }
 }
+
+/** Hunt proofs need a fresh precise fix, never the map's cached location. */
+export async function getFreshBrowserLocation(timeout=30000):Promise<BrowserCoordinates>{
+  if(typeof window==='undefined'||!window.isSecureContext)throw new BrowserLocationError('insecure-context','Location requires a secure HTTPS connection.');
+  if(!navigator.geolocation)throw new BrowserLocationError('unsupported','This browser does not provide location services.');
+  try{return await requestPosition({enableHighAccuracy:true,timeout,maximumAge:0});}
+  catch(error){throw toBrowserLocationError(error as GeolocationPositionError);}
+}

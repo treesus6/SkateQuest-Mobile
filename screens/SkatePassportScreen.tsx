@@ -5,6 +5,7 @@ import { ArrowUpRight, Check, Compass, MapPin, Stamp, Trophy } from 'lucide-reac
 import { supabase } from '../lib/supabase';
 import { useAuthStore } from '../stores/useAuthStore';
 import { useNavigation } from '../lib/useNavigation';
+import PassportRecapPanel from '../components/PassportRecapPanel';
 
 const INK = '#07080B';
 const PAPER = '#F6F0E5';
@@ -103,6 +104,8 @@ export default function SkatePassportScreen() {
             </View>
           </View>
         </View>
+
+        <PassportRecapPanel key={user?.id??'signed-out'}/>
 
         <View style={s.progressTicket}>
           <View style={s.progressTop}>

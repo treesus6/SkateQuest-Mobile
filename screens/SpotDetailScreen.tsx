@@ -86,7 +86,8 @@ interface SpotSession {
 // requests from the previous spot can only update the unmounted content.
 const SpotDetailScreen = ({ route, navigation }: any) => {
   const spotId = normalizeSpotId(route?.params?.spotId);
-  return <SpotDetailContent key={spotId ?? 'invalid'} spotId={spotId} navigation={navigation} />;
+  const {user}=useAuthStore();
+  return <SpotDetailContent key={`${spotId ?? 'invalid'}:${user?.id ?? 'signed-out'}`} spotId={spotId} navigation={navigation} />;
 };
 
 const SpotDetailContent = memo(({ spotId, navigation }: any) => {
@@ -140,7 +141,7 @@ const SpotDetailContent = memo(({ spotId, navigation }: any) => {
         spotData?.spot_conditions?.filter((c: any) => new Date(c.expires_at) > new Date()) || []
       );
 
-      const { data: challengesData } = await challengesService.getForSpot(spotId);
+      const { data: challengesData } = await challengesService.getForSpot(spotId,user?.id);
       setChallenges(challengesData || []);
 
       const { data: commentsData } = await supabase

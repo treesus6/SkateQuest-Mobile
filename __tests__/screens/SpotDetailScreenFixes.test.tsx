@@ -4,6 +4,8 @@ import { Alert } from 'react-native';
 import SpotDetailScreen from '../../screens/SpotDetailScreen';
 import { spotsService } from '../../lib/spotsService';
 import { sessionsService } from '../../lib/sessionsService';
+import { challengesService } from '../../lib/challengesService';
+let mockSkaterId='skater-a';
 import { pickImage, uploadImage } from '../../lib/mediaUpload';
 import { postSpotComment, verifySpotComment } from '../../lib/spotComments';
 
@@ -18,7 +20,7 @@ const spot = {
 };
 
 jest.mock('../../stores/useAuthStore', () => ({
-  useAuthStore: () => ({ user: { id: 'skater-a' } }),
+  useAuthStore: () => ({ user: { id: mockSkaterId } }),
 }));
 jest.mock('../../lib/spotsService', () => ({
   spotsService: { getById: jest.fn(), addPhoto: jest.fn(), reportCondition: jest.fn() },
@@ -93,6 +95,8 @@ const screen = () => (
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockSkaterId='skater-a';
+  (challengesService.getForSpot as jest.Mock).mockResolvedValue({data:[]});
   getById.mockResolvedValue({ data: spot, error: null });
 });
 
@@ -252,4 +256,19 @@ it('opens personal session tracking from a spot without changing meetup planning
   expect(navigate).toHaveBeenCalledWith('ActiveSession', { spotId: SPOT_ID, spotName: spot.name });
   await fireEvent.press(view.getByText('+ PLAN A SESSION HERE'));
   expect(navigate).toHaveBeenCalledWith('Sessions', { spotId: SPOT_ID, spotName: spot.name, autoCreate: true });
+});
+
+
+it('discards private challenge data from the prior account even at the same spot',async()=>{
+  let resolveOld!: (data:unknown)=>void;
+  const get=challengesService.getForSpot as jest.Mock;
+  get.mockReturnValueOnce(new Promise(resolve=>resolveOld=resolve)).mockResolvedValueOnce({data:[{id:'new',trick:'New account challenge',xp_reward:100,status:'pending'}]});
+  const view=await render(screen());
+  await waitFor(()=>expect(get).toHaveBeenCalledWith(SPOT_ID,'skater-a'));
+  mockSkaterId='skater-b';
+  await view.rerender(screen());
+  await waitFor(()=>expect(get).toHaveBeenCalledWith(SPOT_ID,'skater-b'));
+  await act(async()=>resolveOld({data:[{id:'old',trick:'Old private challenge',xp_reward:100,status:'pending'}]}));
+  await waitFor(()=>expect(view.getByText('New account challenge')).toBeTruthy());
+  expect(view.queryByText('Old private challenge')).toBeNull();
 });

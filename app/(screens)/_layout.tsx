@@ -52,6 +52,7 @@ export default function ScreensLayout() {
       <Stack.Screen name="spot-claims"        options={{ title: 'Spot Claims' }} />
       <Stack.Screen name="trick-of-week"      options={{ title: 'Trick of the Week' }} />
       <Stack.Screen name="spots"              options={{ title: 'Spots' }} />
+      <Stack.Screen name="spot-hunts" options={{ title: 'Spot Hunts' }} />
       <Stack.Screen name="spot-mission-routes" options={{ title: 'Spot Mission Route' }} />
 
       {/* headerShown: false screens (full-screen / immersive) */}

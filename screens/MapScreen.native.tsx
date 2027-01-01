@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { View, Text, TouchableOpacity, Alert, ScrollView, Linking, Image } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Mapbox from '@rnmapbox/maps';
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect,useLocalSearchParams,useRouter } from 'expo-router';
 import * as Location from 'expo-location';
 import { useNavigation } from '../lib/useNavigation';
 import { NativeStackNavigationProp } from '../lib/useNavigation';
@@ -60,6 +60,12 @@ const CONDITION_LABELS: Record<string, string> = {
 
 export default function MapScreen() {
   const navigation = useNavigation<NavigationProp>();
+  const router=useRouter();
+  const {huntLat,huntLng}=useLocalSearchParams<{huntLat?:string;huntLng?:string}>();
+  const huntPoint=useMemo(()=>parseMapCoordinates(huntLat,huntLng),[huntLat,huntLng]);
+  const huntAreaRef=useRef(Boolean(huntPoint));
+  const handledHuntRef=useRef<string|null>(null);
+  const [huntArea,setHuntArea]=useState(Boolean(huntPoint));
   const { user } = useAuthStore();
   const isConnected = useNetworkStore(state => state.isConnected);
   const cameraRef = useRef<Mapbox.Camera>(null);
@@ -78,7 +84,7 @@ export default function MapScreen() {
   const [mapError, setMapError] = useState<string | null>(null);
   const [mapInstance, setMapInstance] = useState(0);
   const [userLocation, setUserLocation] = useState<Location.LocationObject | null>(null);
-  const [centerCoordinates, setCenterCoordinates] = useState<[number, number]>(INITIAL_COORDINATES);
+  const [centerCoordinates, setCenterCoordinates] = useState<[number, number]>(huntPoint??INITIAL_COORDINATES);
   const [mapStyle, setMapStyle] = useState<string>(Mapbox.StyleURL.Street);
   const [selectedSpot, setSelectedSpot] = useState<SkateSpot | null>(null);
   const [selectedShop, setSelectedShop] = useState<Shop | null>(null);
@@ -99,7 +105,7 @@ export default function MapScreen() {
     if (!isMapboxConfigured) setMapError(mapboxConfigurationError);
 
     SkateEvents.mapOpened();
-    void requestLocationPermission();
+    if(!huntPoint) void requestLocationPermission();
   }, []);
 
   // Bookmarks live in the user_saved_spots server table. AsyncStorage only
@@ -163,6 +169,7 @@ export default function MapScreen() {
     const center = parseMapCoordinates(location.coords.latitude, location.coords.longitude);
     if (!center) return false;
     setUserLocation(location);
+    if(huntAreaRef.current) return false;
     setCenterCoordinates(center);
     cameraRef.current?.setCamera({
       centerCoordinate: center,
@@ -294,6 +301,14 @@ export default function MapScreen() {
     }
   }, [isConnected]);
 
+  useEffect(()=>{
+    if(!huntPoint){handledHuntRef.current=null;return;}
+    const key=huntPoint.join(',');if(handledHuntRef.current===key)return;handledHuntRef.current=key;
+    huntAreaRef.current=true;setHuntArea(true);setLocationDenied(false);setCenterCoordinates(huntPoint);
+    cameraRef.current?.setCamera({centerCoordinate:huntPoint,zoomLevel:12,animationDuration:700});
+    void loadSpots(huntPoint[1],huntPoint[0]);
+  },[huntPoint,loadSpots]);
+
   useFocusEffect(useCallback(() => {
     // The tab stays mounted under Add Spot. Refresh the last requested area
     // when returning, without moving the camera or requesting GPS again.
@@ -325,6 +340,8 @@ export default function MapScreen() {
   };
 
   const goToUserLocation = () => {
+    huntAreaRef.current=false;setHuntArea(false);if(huntPoint)router.setParams({huntLat:'',huntLng:''});
+    if (!userLocation) {void requestLocationPermission();return;}
     if (userLocation && cameraRef.current) {
       cameraRef.current.setCamera({
         centerCoordinate: [userLocation.coords.longitude, userLocation.coords.latitude],
@@ -467,7 +484,7 @@ export default function MapScreen() {
       >
         <Mapbox.Camera
           ref={cameraRef}
-          zoomLevel={userLocation ? 12 : 2}
+          zoomLevel={userLocation || huntArea ? 12 : 2}
           centerCoordinate={centerCoordinates}
           animationMode="flyTo"
           animationDuration={1000}
@@ -699,7 +716,7 @@ export default function MapScreen() {
         onFilterChange={setActiveFilters}
       />
 
-      {userLocation && (
+      {(userLocation || huntArea) && (
         <TouchableOpacity
           className="absolute top-[50px] right-5 bg-white dark:bg-gray-800 rounded-full w-[50px] h-[50px] justify-center items-center shadow-lg"
           onPress={goToUserLocation}
@@ -717,10 +734,11 @@ export default function MapScreen() {
                 ? 'Location off'
                 : spotsLoadError && spotsSource !== 'cached'
                   ? 'Spots unavailable'
-                  : `${filteredSpots.length} spots${activeFilters.shop ? ` · ${filteredShops.length} shops` : ''} nearby`}
+                  : `${filteredSpots.length} spots${activeFilters.shop ? ` · ${filteredShops.length} shops` : ''} ${huntArea?'in hunt area':'nearby'}`}
           </Text>
         </View>
 
+        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Spot hunts" className="self-start mt-2 bg-[#D8F04B] px-3 py-2 rounded-full" onPress={()=>navigation.navigate('SpotHunts')}><Text className="font-black text-xs text-black">SPOT HUNTS</Text></TouchableOpacity>
         {spotsSource === 'cached' && !loading && (
           <View className="self-start mt-2 bg-[#3B2F0B] border border-[#8A6D1B] px-3 py-1.5 rounded-full shadow">
             <Text className="text-[#FCD34D] font-bold text-xs">

@@ -26,6 +26,7 @@ import {
 } from 'lucide-react-native';
 import { supabase } from '../lib/supabase';
 import { useAuthStore } from '../stores/useAuthStore';
+import MissionProgressionPanel from '../components/MissionProgressionPanel';
 
 const INK = '#07080B';
 const PAPER = '#F5F0E7';
@@ -84,6 +85,7 @@ export default function DailyQuestsVerifiedScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [claiming, setClaiming] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [progressionRefresh, setProgressionRefresh] = useState(0);
 
   const load = useCallback(async () => {
     if (!user?.id) {
@@ -183,6 +185,7 @@ export default function DailyQuestsVerifiedScreen() {
             refreshing={refreshing}
             onRefresh={() => {
               setRefreshing(true);
+              setProgressionRefresh(value => value + 1);
               void load();
             }}
             tintColor={ORANGE}
@@ -225,6 +228,8 @@ export default function DailyQuestsVerifiedScreen() {
               </View>
               <Sparkles color={ACID} size={18} />
             </View>
+
+            <MissionProgressionPanel key={user?.id ?? 'signed-out'} refreshKey={progressionRefresh} />
 
             {quests.length > 0 ? (
               <View style={s.stackHeader}>
