@@ -77,6 +77,13 @@ try{
   {id:a,user_id:uploader.id,title:'Synthetic report target A',created_at:'2026-12-31T23:59:00Z'},
   {id:b,user_id:uploader.id,title:'Synthetic report target B',created_at:'2026-12-31T23:58:00Z'}
  ]));
+ // Retain the real spotlight vote junction; prove the original unhinted
+ // embed fails against this catalog, then verify the exact creator relationship.
+ const ambiguous=await viewer.client.from('skatetv_clips').select('id,profiles(username)').eq('id',a);
+ assert.equal(ambiguous.error?.code,'PGRST201');
+ const authors=must('exact author FK readback',await viewer.client.from('skatetv_clips').select('id,profiles!skatetv_clips_user_id_fkey(username)').in('id',[a,b]));
+ assert.equal(authors.length,2);assert(authors.every(row=>row.profiles?.username==='QAUploader'));
+ console.log('PASS real PostgREST ambiguous embed regression: legacy PGRST201, explicit direct creator FK resolves both clips');
  // Remove the old fixture clip after its hide/restore assertions; it is not a report target.
  must('remove old synthetic clip',await service.from('skatetv_clips').delete().eq('id',clipId));
  await open(webkit,devices['iPhone 13'],viewer,'ordinary-clip-reports-mobile-webkit',async page=>{
