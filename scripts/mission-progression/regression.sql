@@ -1,3 +1,4 @@
+begin;
 -- Execute only with a disposable fixture. Any failed assertion aborts the test.
 DO $$ BEGIN
  assert not has_function_privilege('anon','public.get_mission_progression()','EXECUTE');
@@ -53,3 +54,39 @@ DO $$ DECLARE foreign_id uuid; b jsonb; r jsonb; BEGIN
  r:=public.claim_progression_mission(foreign_id);
  assert not (r->>'success')::boolean, 'Cross-account claim accepted';
 END $$;
+
+-- Simulate a UTC rollover with both beginner choices recently used.
+-- Keep the original fixture intact for downstream passport and hunt tests.
+commit;
+begin;
+DO $$ DECLARE
+ d date:=(now() at time zone 'UTC')::date;
+ yesterday_key text;
+ expired_id uuid;
+ b jsonb;
+ before_xp int;
+BEGIN
+ select xp into before_xp from profiles where id=auth.uid();
+ delete from private.progression_assignments where user_id=auth.uid() and cadence='bonus';
+ update private.progression_assignments
+ set period_start=d-1,evidence_from=evidence_from-interval '24 hours',
+     expires_at=expires_at-interval '24 hours',claimed_at=claimed_at-interval '24 hours'
+ where user_id=auth.uid() and cadence='daily';
+ select template_key into strict yesterday_key from private.progression_assignments
+ where user_id=auth.uid() and cadence='daily' and period_start=d-1 and slot=1;
+ select id into strict expired_id from private.progression_assignments
+ where user_id=auth.uid() and cadence='daily' and period_start=d-1 and slot=4;
+ insert into private.progression_assignments(user_id,template_key,cadence,slot,period_start,evidence_from,expires_at,title,description,rule,target,reward,action)
+ select auth.uid(),key,cadence,slot,d-2,(d-2)::timestamp at time zone 'UTC',(d-1)::timestamp at time zone 'UTC',title,description,rule,target,reward,action
+ from private.progression_catalog where cadence='daily' and slot=1 and skill_min=0 and key<>yesterday_key;
+
+ b:=public.get_mission_progression();
+ assert (b->>'streak')::int=1, 'Yesterday streak must survive a partial day';
+ assert jsonb_array_length(b->'bonus')=0, 'Bonus should reset at UTC midnight';
+ assert public.claim_progression_mission(expired_id)->>'error'='Mission expired';
+ assert (select xp from profiles where id=auth.uid())=before_xp;
+ assert (select template_key<>yesterday_key from private.progression_assignments
+         where user_id=auth.uid() and cadence='daily' and period_start=d and slot=1),
+        'A two-choice slot repeated yesterday despite an older alternative';
+END $$;
+rollback;

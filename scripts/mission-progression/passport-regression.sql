@@ -14,3 +14,24 @@ DO $$ declare r jsonb; other jsonb; y int:=extract(year from now() at time zone 
  assert (other->>'hunt_stamps')::int=0;
  assert not has_function_privilege('anon','public.get_skate_passport_recap(integer)','EXECUTE');
 end $$;
+
+-- Only completed activity as of the recap request belongs in the current year.
+begin;
+DO $$
+declare
+ own uuid:='00000000-0000-0000-0000-000000000001';
+ y int:=extract(year from now() at time zone 'UTC')::int;
+ before_activity jsonb;
+ after_activity jsonb;
+begin
+ perform set_config('request.jwt.claim.sub',own::text,true);
+ before_activity:=public.get_skate_passport_recap(y);
+ insert into public.crew_battle_votes(battle_id,user_id,created_at)
+ values(gen_random_uuid(),own,now()),(gen_random_uuid(),own,now()+interval '1 second');
+ insert into public.crew_territory_claims(spot_id,user_id,created_at)
+ values(gen_random_uuid(),own,now()),(gen_random_uuid(),own,now()+interval '1 second');
+ after_activity:=public.get_skate_passport_recap(y);
+ assert (after_activity->>'crew_battle_votes')::int=(before_activity->>'crew_battle_votes')::int+1,'Future vote counted';
+ assert (after_activity->>'crew_territory_spots')::int=(before_activity->>'crew_territory_spots')::int+1,'Future territory counted';
+end $$;
+rollback;
