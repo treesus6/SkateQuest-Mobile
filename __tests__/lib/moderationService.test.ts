@@ -46,3 +46,30 @@ it('review updates only a pending report and requires matching readback', async 
   chain.single.mockResolvedValueOnce({ data: null, error: null });
   await expect(moderationService.reviewReport('report-id','owner','dismissed')).rejects.toThrow();
 });
+const clipReport = { id: 'report-id', context: 'skatetv_clip', context_id: 'clip-id' };
+it('finds reviewed clip reports without a pending-status filter', async () => {
+  await expect(moderationService.getClipReports('owner','old-report')).resolves.toEqual([]);
+  expect(chain.eq.mock.calls).toEqual([['context','skatetv_clip'],['id','old-report']]);
+  expect(chain.limit).toHaveBeenCalledWith(50);
+});
+it('requires trusted admin and specific clip context before calling moderation RPCs', async () => {
+  await expect(moderationService.getClipModeration('owner',{ ...clipReport, context: 'profile' })).rejects.toThrow();
+  mockGetUser.mockResolvedValueOnce({ data:{ user:{ id:'owner', app_metadata:{ role:'user' }, user_metadata:{ role:'admin' } } }, error:null });
+  await expect(moderationService.setClipHidden('owner',clipReport,true)).rejects.toThrow();
+  expect(mockRpc).not.toHaveBeenCalled();
+});
+it('requires exact clip and intended state readback, including missing backend', async () => {
+  mockRpc.mockResolvedValueOnce({ data:{ clip_id:'clip-id',hidden:false },error:null });
+  await expect(moderationService.getClipModeration('owner',clipReport)).resolves.toEqual({clip_id:'clip-id',hidden:false});
+  expect(mockRpc).toHaveBeenCalledWith('get_skatetv_clip_moderation',{ p_report_id:'report-id' });
+  mockRpc.mockResolvedValueOnce({ data:{ clip_id:'clip-id',hidden:true },error:null });
+  await expect(moderationService.setClipHidden('owner',clipReport,true)).resolves.toEqual({clip_id:'clip-id',hidden:true});
+  expect(mockRpc).toHaveBeenCalledWith('set_skatetv_clip_hidden',{ p_report_id:'report-id',p_hidden:true });
+  mockRpc.mockResolvedValueOnce({ data:{ clip_id:'other',hidden:true },error:null });
+  await expect(moderationService.setClipHidden('owner',clipReport,true)).rejects.toThrow();
+  mockRpc.mockResolvedValueOnce({ data:{ clip_id:'clip-id',hidden:true },error:null });
+  await expect(moderationService.setClipHidden('owner',clipReport,false)).rejects.toThrow();
+  mockRpc.mockResolvedValueOnce({ data:null,error:{ code:'PGRST202' } });
+  await expect(moderationService.getClipModeration('owner',clipReport)).rejects.toEqual({code:'PGRST202'});
+});
+

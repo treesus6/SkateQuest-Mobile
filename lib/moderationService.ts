@@ -31,6 +31,22 @@ interface SuspiciousLocation {
 }
 
 const REPORT_FIELDS = 'id,reporter_id,reported_user_id,report_type,reason,context,context_id,status,moderator_notes,moderator_id,reviewed_at,created_at';
+type ClipReport = Pick<UserReport, 'id' | 'context' | 'context_id'>;
+type ClipModerationState = { clip_id: string; hidden: boolean };
+
+function requireClipReport(report: ClipReport) {
+  if (report.context !== 'skatetv_clip' || !report.id || !report.context_id) {
+    throw new Error('A specific SkateTV clip report is required');
+  }
+}
+
+function confirmedClipState(data: unknown, report: ClipReport): ClipModerationState {
+  const result = data as Partial<ClipModerationState> | null;
+  if (!result || typeof result.clip_id !== 'string' || result.clip_id !== report.context_id || typeof result.hidden !== 'boolean') {
+    throw new Error('Clip moderation state was not confirmed');
+  }
+  return { clip_id: result.clip_id, hidden: result.hidden };
+}
 
 async function requireReportAdmin(expectedUserId: string) {
   const { data, error } = await supabase.auth.getUser();
@@ -104,6 +120,34 @@ export const moderationService = {
       Logger.error('moderationService.getPendingReports failed', error);
       throw new ServiceError('Failed to get pending reports', 'PENDING_REPORTS_FAILED', error);
     }
+  },
+
+  // Include reviewed reports so an administrator can restore a hidden clip later.
+  async getClipReports(adminId: string, reportId?: string): Promise<UserReport[]> {
+    await requireReportAdmin(adminId);
+    let query = supabase.from('user_reports').select(REPORT_FIELDS).eq('context', 'skatetv_clip');
+    if (reportId) query = query.eq('id', reportId);
+    const { data, error } = await query.order('created_at', { ascending: false }).limit(50);
+    if (error) throw error;
+    return data || [];
+  },
+
+  async getClipModeration(adminId: string, report: ClipReport): Promise<ClipModerationState> {
+    requireClipReport(report);
+    await requireReportAdmin(adminId);
+    const { data, error } = await supabase.rpc('get_skatetv_clip_moderation', { p_report_id: report.id });
+    if (error) throw error;
+    return confirmedClipState(data, report);
+  },
+
+  async setClipHidden(adminId: string, report: ClipReport, hidden: boolean): Promise<ClipModerationState> {
+    requireClipReport(report);
+    await requireReportAdmin(adminId);
+    const { data, error } = await supabase.rpc('set_skatetv_clip_hidden', { p_report_id: report.id, p_hidden: hidden });
+    if (error) throw error;
+    const state = confirmedClipState(data, report);
+    if (state.hidden !== hidden) throw new Error('Requested clip visibility was not confirmed');
+    return state;
   },
 
   async reviewReport(
@@ -292,3 +336,4 @@ export const rateLimitService = {
     }
   },
 };
+
