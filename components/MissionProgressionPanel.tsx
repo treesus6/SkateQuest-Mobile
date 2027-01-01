@@ -53,7 +53,10 @@ export default function MissionProgressionPanel({ refreshKey }: { refreshKey: nu
     setError(null);
     try {
       const result = await missionProgressionService.getBoard();
-      if (ticket === request.current && currentUser.current === userId) setBoard(result);
+      if (ticket === request.current && currentUser.current === userId) {
+        setBoard(result);
+        return result;
+      }
     } catch (e) {
       if (ticket !== request.current || currentUser.current !== userId) return;
       Logger.error('Mission progression load failed', e);
@@ -101,14 +104,24 @@ export default function MissionProgressionPanel({ refreshKey }: { refreshKey: nu
     try {
       const result = await missionProgressionService.claim(mission.id);
       if (currentUser.current !== userId) return;
-      setNotice(
-        result.success
-          ? result.already_claimed
+      const refreshed = await load();
+      if (currentUser.current !== userId) return;
+      const confirmed =
+        refreshed &&
+        [...refreshed.daily, ...refreshed.bonus, ...refreshed.weekly].some(
+          item => item.id === mission.id && item.claimed
+        );
+      if (!result.success) {
+        setNotice(result.error || 'Progress is not verified yet.');
+      } else if (!confirmed) {
+        setNotice('Claim sent. Refresh to confirm your XP.');
+      } else {
+        setNotice(
+          result.already_claimed
             ? 'Already verified. No additional XP awarded.'
             : `Mission cleared. +${result.xp_awarded} XP earned.`
-          : result.error || 'Progress is not verified yet.'
-      );
-      await load();
+        );
+      }
     } catch (e) {
       if (currentUser.current !== userId) return;
       Logger.error('Mission progression claim failed', e);

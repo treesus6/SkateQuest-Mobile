@@ -2,7 +2,7 @@
 -- No production rows or keys. All activity rows are synthetic server fixtures.
 alter table public.profiles add column skill_level text;
 alter table public.skate_spots add column name text,add column latitude double precision,add column longitude double precision,add column spot_type text,add column status text,add column bust_risk text;
-create table public.skate_activity_sessions(id uuid primary key default gen_random_uuid(),user_id uuid references profiles(id),spot_id uuid references skate_spots(id),started_at timestamptz,ended_at timestamptz,active_seconds integer,status text);
+create table public.skate_activity_sessions(id uuid primary key default gen_random_uuid(),user_id uuid references profiles(id),spot_id uuid references skate_spots(id),started_at timestamptz,ended_at timestamptz,active_seconds integer,trick_count integer not null default 0,status text);
 create table public.bingo_cell_submissions(id uuid primary key default gen_random_uuid(),user_id uuid references profiles(id),trick_name text,video_url text,status text,submitted_at timestamptz,reviewed_at timestamptz);
 create table public.spot_mission_routes(id uuid primary key default gen_random_uuid(),user_id uuid references profiles(id),status text,started_at timestamptz,completed_at timestamptz);
 create table public.crew_battles(id uuid primary key default gen_random_uuid(),status text,ends_at timestamptz);

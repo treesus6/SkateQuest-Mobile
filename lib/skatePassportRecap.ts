@@ -2,6 +2,12 @@ import { supabase } from './supabase';
 import { ServiceError } from './serviceError';
 export type PassportRecap = {
   year: number;
+  week?: {
+    sessions: number;
+    active_minutes: number;
+    trick_logs: number;
+    mapped_spots: number;
+  } | null;
   sessions: number;
   active_minutes: number;
   mapped_spots: number;
@@ -21,6 +27,12 @@ function valid(v: unknown, year: number): v is PassportRecap {
   if (
     !rec(v) ||
     v.year !== year ||
+    (v.week != null &&
+      (!rec(v.week) ||
+        !count(v.week.sessions) ||
+        !count(v.week.active_minutes) ||
+        !count(v.week.trick_logs) ||
+        !count(v.week.mapped_spots))) ||
     ![
       'sessions',
       'active_minutes',
