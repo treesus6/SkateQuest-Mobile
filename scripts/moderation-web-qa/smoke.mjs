@@ -46,7 +46,7 @@ async function getClip(page){
  // Dismiss the real PWA install guide if present; no forced clicks or storage overrides.
  const guide=page.getByRole('alert',{name:'Install SkateQuest'});
  if(await guide.isVisible()){
-  await guide.getByRole('button',{name:'Got it'}).click();
+  await guide.getByText('Not now',{exact:true}).click();
   await guide.waitFor({state:'hidden'});
  }
  await page.getByText('Check clip visibility',{exact:true}).click();
