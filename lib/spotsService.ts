@@ -27,7 +27,18 @@ export interface DuplicateSpot {
   distance_meters: number;
 }
 
+export interface SpotDiscovery {
+  spot_id: string;
+  active_skaters: number;
+  condition: string | null;
+  reported_at: string | null;
+}
+
 export const spotsService = {
+  async getDiscovery(spotIds: string[]) {
+    return supabase.rpc('get_spot_discovery', { p_spot_ids: spotIds });
+  },
+
   async getNearby(lat: number, lng: number, radiusMeters: number = 50000) {
     try {
       return await supabase.rpc('get_nearby_spots', {
