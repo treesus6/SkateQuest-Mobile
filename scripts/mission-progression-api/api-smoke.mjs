@@ -25,7 +25,7 @@ assert.equal(must('foreign mission claim denied',await rpc(other,'claim_progress
 fails('client cannot fabricate session',await c.from('skate_activity_sessions').insert({user_id:one.id,status:'completed',active_seconds:99999}));
 const spots=Array.from({length:3},()=>randomUUID());must('synthetic parks',await admin.from('skate_spots').insert(spots.map((id,i)=>({id,name:`Synthetic Park ${i}`,latitude:0,longitude:i,spot_type:'PARK',status:'active',bust_risk:'LOW'}))));
 const day=new Date().toISOString().slice(0,10);const ended=new Date(Date.now()-1000).toISOString();
-must('synthetic server-completed session fixtures',await admin.from('skate_activity_sessions').insert(spots.map(spot_id=>({user_id:one.id,spot_id,started_at:day+'T00:00:00Z',ended_at:ended,active_seconds:3600,status:'completed'}))));
+must('synthetic server-completed session fixtures',await admin.from('skate_activity_sessions').insert(spots.map(spot_id=>({user_id:one.id,spot_id,started_at:day+'T00:00:00Z',ended_at:ended,active_seconds:3600,status:'completed',trick_count:2}))));
 const ready=must('activity progress',await board()).daily.filter(d=>d.progress===d.target);assert.equal(ready.length,3);
 const awards=await Promise.all([rpc(c,'claim_progression_mission',{p_mission_id:ready[0].id}),rpc(c,'claim_progression_mission',{p_mission_id:ready[0].id})]);assert.equal(awards.map(x=>must('concurrent claim',x).xp_awarded).reduce((a,b)=>a+b,0),ready[0].reward);
 for(const m of ready.slice(1))assert.equal(must('claim verified activity',await rpc(c,'claim_progression_mission',{p_mission_id:m.id})).xp_awarded,m.reward);
@@ -52,6 +52,24 @@ for(const judge of judges){const client=await login(judge);last=must('real judge
 assert.equal(last.status,'APPROVED');assert.equal(last.challenge_reward,125);
 const recap=must('recap own Auth identity',await rpc(relog,'get_skate_passport_recap',{p_year:Number(day.slice(0,4))}));assert.equal(recap.hunt_stamps,1);assert.equal(recap.hunt_proofs,1);assert.equal(recap.sessions,3);assert.equal(recap.active_minutes,180);assert.equal(recap.mapped_spots,3);assert.equal(recap.verified_proofs,1);assert.equal(recap.distinct_tricks,2);
 const otherRecap=must('other recap isolated',await rpc(other,'get_skate_passport_recap',{p_year:Number(day.slice(0,4))}));assert.equal(otherRecap.hunt_stamps,0);assert.equal(otherRecap.sessions,0);
+// The real RPC must count UTC Monday through now, including the prior
+// calendar year when the current UTC week straddles New Year.
+const currentYear=Number(day.slice(0,4));
+const now=new Date();const monday=new Date(now);monday.setUTCHours(0,0,0,0);monday.setUTCDate(monday.getUTCDate()-((monday.getUTCDay()+6)%7));
+const row=(ends,seconds,tricks,status='completed',spot=null)=>({user_id:two.id,spot_id:spot,started_at:new Date(ends.getTime()-Math.max(seconds,60)*1000).toISOString(),ended_at:ends.toISOString(),active_seconds:seconds,trick_count:tricks,status});
+must('weekly recap synthetic boundaries',await admin.from('skate_activity_sessions').insert([
+ row(monday,125,3,'completed',spots[0]),row(new Date(now.getTime()-1000),65,2),
+ row(new Date(monday.getTime()-1000),999,99),
+ row(new Date(now.getTime()+3600000),999,99),
+ row(new Date(now.getTime()-1000),999,99,'active'),
+ row(new Date(now.getTime()-1000),0,99),
+]));
+const weekly=must('fresh authenticated weekly recap',await rpc(await login(two),'get_skate_passport_recap',{p_year:currentYear}));
+assert.deepEqual(weekly.week,{sessions:2,active_minutes:3,trick_logs:5,mapped_spots:1});
+assert.deepEqual(must('weekly recap owner isolation',await rpc(relog,'get_skate_passport_recap',{p_year:currentYear})).week,recap.week);
+assert.equal(must('historical year excludes current week',await rpc(other,'get_skate_passport_recap',{p_year:currentYear-1})).week,null);
+fails('anonymous private recap denied',await rpc(anon(),'get_skate_passport_recap',{p_year:currentYear}));
+console.log('PASS: actual Auth/REST private weekly recap, UTC Monday boundary, prior-year week carryover when applicable, future/active/zero excluded, owner isolation.');
 const cards=must('rotating skill cards',await rpc(relog,'list_rotating_proof_challenges'));assert.equal(cards.length,3);const slot=cards[0].id;
 const started=must('start actual skill challenge',await rpc(relog,'start_rotating_proof_challenge',{p_slot_id:slot}));assert.equal(must('repeat slot stable',await rpc(relog,'start_rotating_proof_challenge',{p_slot_id:slot})).challenge_id,started.challenge_id);fails('other cannot start owner slot',await rpc(other,'start_rotating_proof_challenge',{p_slot_id:slot}));
 console.log('PASS: actual disposable Auth/REST/Storage; mission concurrency, bonus unlock, map marker owner and replay, targeted real video byte upload and 10-judge XP approval, recap and fresh-login persistence, rotating skill challenge. Synthetic activity only.');

@@ -160,7 +160,8 @@ begin
    if exists(select 1 from private.progression_assignments a where a.user_id=p_user and a.cadence=kind and a.period_start=period and a.slot=pos) then continue; end if;
    select c.* into t from private.progression_catalog c
    where c.cadence=kind and c.slot=pos and c.skill_min<=skill and (c.rule<>'crew_judging' or has_battles)
-   order by exists(select 1 from private.progression_assignments a where a.user_id=p_user and a.template_key=c.key and a.period_start>=period-case when kind='weekly' then 14 else 2 end and a.period_start<period),
+   -- Prefer unused choices, then the least recently assigned when the pool is small.
+   order by (select max(a.period_start) from private.progression_assignments a where a.user_id=p_user and a.template_key=c.key and a.period_start>=period-case when kind='weekly' then 14 else 2 end and a.period_start<period) asc nulls first,
      md5(p_user::text||':'||period::text||':'||c.key), c.key limit 1;
    if not found then raise exception 'No eligible mission for % slot %',kind,pos; end if;
    insert into private.progression_assignments(user_id,template_key,cadence,slot,period_start,evidence_from,expires_at,title,description,rule,target,reward,action)

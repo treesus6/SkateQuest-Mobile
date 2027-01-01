@@ -11,7 +11,9 @@ export default function PassportRecapPanel() {
   const navigation = useNavigation();
   const thisYear = new Date().getUTCFullYear();
   const [year, setYear] = useState(thisYear);
-  const [data, setData] = useState<PassportRecap | null>(null);
+  const [snapshot, setData] = useState<{ owner: string; recap: PassportRecap } | null>(null);
+  const data =
+    snapshot && snapshot.owner === user && snapshot.recap.year === year ? snapshot.recap : null;
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
   const request = useRef(0);
@@ -28,7 +30,7 @@ export default function PassportRecapPanel() {
     setLoading(true);
     try {
       const recap = await getPassportRecap(year);
-      if (id === request.current && current.current === user) setData(recap);
+      if (id === request.current && current.current === user) setData({ owner: user, recap });
     } catch (e) {
       if (id === request.current && current.current === user) {
         Logger.error('Passport recap load failed', e);
@@ -99,6 +101,17 @@ export default function PassportRecapPanel() {
       )}
       {data && (
         <>
+          {data.week && year === thisYear && (
+            <View style={s.stat}>
+              <Text style={s.kicker}>THIS WEEK · SINCE MONDAY UTC</Text>
+              <Text style={s.copy}>
+                {data.week.active_minutes} active min · {data.week.sessions} sessions
+              </Text>
+              <Text style={s.copy}>
+                {data.week.trick_logs} trick logs · {data.week.mapped_spots} mapped spots
+              </Text>
+            </View>
+          )}
           <View style={s.grid}>
             {stats.map(([k, v]) => (
               <View key={k} style={s.stat}>
