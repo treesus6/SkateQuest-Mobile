@@ -1,18 +1,26 @@
 import React from 'react';
-import { View, Text, FlatList, TouchableOpacity, Linking } from 'react-native';
+import { View, Text, FlatList, TouchableOpacity, TextInput, Linking } from 'react-native';
 import { MapPin, Phone, Globe, Navigation, ShieldCheck, Store, BadgeCheck } from 'lucide-react-native';
 import { useSupabaseQuery } from '../hooks/useSupabaseQuery';
 import { shopsService } from '../lib/shopsService';
 import { Shop } from '../types';
 
 export default function ShopsScreen() {
-  const { data: shops, loading, refetch } = useSupabaseQuery<Shop[]>(
+  const { data: shops, loading, error, refetch } = useSupabaseQuery<Shop[]>(
     () => shopsService.getAll(),
     [],
     { cacheKey: 'shops-all' }
   );
 
-  const allShops = shops ?? [];
+  const [query, setQuery] = React.useState('');
+  const [contact, setContact] = React.useState('All');
+  const allShops = (shops ?? []).filter(shop => shop.verified === true);
+  const term = query.trim().toLowerCase();
+  const results = allShops.filter(shop =>
+    (contact !== 'Has phone' || !!shop.phone?.trim()) &&
+    (contact !== 'Has website' || !!shop.website?.trim()) &&
+    [shop.name, shop.address].some(value => value?.toLowerCase().includes(term))
+  );
   const verifiedCount = allShops.filter(shop => shop.verified).length;
 
   const openMaps = (lat: number, lng: number) =>
@@ -95,20 +103,42 @@ export default function ShopsScreen() {
         </View>
       </View>
 
+      <View className="px-5 pb-3">
+        <TextInput accessibilityLabel="Search shops" placeholder="Shop name or address"
+          placeholderTextColor="#9AA3AF" value={query} onChangeText={setQuery}
+          className="bg-[#10151D] text-white rounded-xl p-3" />
+        <View className="flex-row gap-2 mt-2">
+          {['All', 'Has phone', 'Has website'].map(option => (
+            <TouchableOpacity key={option} accessibilityRole="button"
+              accessibilityState={{ selected: contact === option }}
+              onPress={() => setContact(option)} className="py-3 px-2">
+              <Text style={{ color: option === contact ? '#4ADE80' : '#D4D8DE' }}>{option}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+        {error && (
+          <View>
+            <Text accessibilityRole="alert" className="text-white">Shop directory could not refresh.</Text>
+            <TouchableOpacity accessibilityRole="button" onPress={() => void refetch()}>
+              <Text className="text-[#4ADE80] py-3">Retry directory</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+      </View>
       <FlatList
-        data={allShops}
+        data={results}
         renderItem={renderShop}
         keyExtractor={item => item.id}
         contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 32 }}
         refreshing={loading}
         onRefresh={refetch}
-        ListEmptyComponent={
+        ListEmptyComponent={loading || error ? null :
           <View className="items-center mt-20 px-8">
             <View className="w-16 h-16 rounded-2xl bg-[#10151D] items-center justify-center border border-[#252D39]">
               <Store size={28} color="#596271" />
             </View>
-            <Text className="text-white text-lg font-black mt-4">No shops found</Text>
-            <Text className="text-[#697383] text-sm text-center mt-2">Shops will show here as they are added to SkateQuest.</Text>
+            <Text className="text-white text-lg font-black mt-4">{allShops.length ? 'No matching shops' : 'No shops found'}</Text>
+            <Text className="text-[#697383] text-sm text-center mt-2">{allShops.length ? 'Try another name, address or filter.' : 'Verified shops will appear here.'}</Text>
           </View>
         }
       />
