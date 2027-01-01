@@ -9,6 +9,7 @@ import { shopsService } from '../../lib/shopsService';
 import { savedSpotsService } from '../../lib/savedSpotsService';
 import { PersistentCache } from '../../lib/persistentCache';
 
+let mockUser = 'skater-a';
 let mockIsConnected = true;
 let mockMapFocused = true;
 
@@ -50,7 +51,7 @@ jest.mock('../../lib/useNavigation', () => ({
   useNavigation: () => ({ navigate: jest.fn() }),
 }));
 jest.mock('../../stores/useAuthStore', () => ({
-  useAuthStore: () => ({ user: { id: 'skater-a' } }),
+  useAuthStore: () => ({ user: { id: mockUser } }),
 }));
 jest.mock('../../stores/useNetworkStore', () => ({
   useNetworkStore: (selector: (state: { isConnected: boolean }) => unknown) =>
@@ -95,6 +96,7 @@ const spot = {
 
 beforeEach(async () => {
   jest.clearAllMocks();
+  mockUser = 'skater-a';
   mockIsConnected = true;
   mockMapFocused = true;
   await AsyncStorage.clear();
@@ -250,4 +252,30 @@ it('does not look up live Radar data for saved offline spots', async () => {
   await waitFor(() => expect(view.getByText('Spot Radar')).toBeTruthy());
   expect(view.getByText('Live info needs an internet connection')).toBeTruthy();
   expect(getDiscovery).not.toHaveBeenCalled();
+});
+
+it('never uploads another account’s cached bookmarks on account switch', async () => {
+  reconcileSavedSpots.mockResolvedValueOnce({ data: ['spot-1'], pendingLocalIds: [], error: null });
+  const view = await render(<MapScreen />);
+  await waitFor(() => expect(view.getByText(/1 saved/)).toBeTruthy());
+  mockUser = 'skater-b';
+  await view.rerender(<MapScreen />);
+  await waitFor(() => expect(reconcileSavedSpots).toHaveBeenCalledWith('skater-b', []));
+  expect(view.queryByText(/1 saved/)).toBeNull();
+});
+
+it('replays an offline deletion after restart and reconnect', async () => {
+  getNearby.mockResolvedValue({ data: [spot], error: null });
+  reconcileSavedSpots.mockResolvedValueOnce({ data: ['spot-1'], pendingLocalIds: [], error: null });
+  const view = await render(<MapScreen />);
+  await waitFor(() => expect(view.getByText(/1 saved/)).toBeTruthy());
+  mockIsConnected = false;
+  await view.rerender(<MapScreen />);
+  await fireEvent.press(view.getByLabelText('Open Library Ledges'));
+  await fireEvent.press(view.getByLabelText('Unsave spot'));
+  expect(savedSpotsService.unsaveSpot).not.toHaveBeenCalled();
+  await view.unmount();
+  mockIsConnected = true;
+  await render(<MapScreen />);
+  await waitFor(() => expect(savedSpotsService.unsaveSpot).toHaveBeenCalledWith('skater-a', 'spot-1'));
 });

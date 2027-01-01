@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { View, Text, TouchableOpacity, Alert, ScrollView, Linking, Image } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import Mapbox from '@rnmapbox/maps';
 import { useFocusEffect } from 'expo-router';
 import * as Location from 'expo-location';
@@ -18,7 +17,7 @@ import {
 } from 'lucide-react-native';
 import { spotsService, type SpotDiscovery } from '../lib/spotsService';
 import { shopsService } from '../lib/shopsService';
-import { savedSpotsService } from '../lib/savedSpotsService';
+import { useSavedSpotIds } from '../lib/useSavedSpotIds';
 import { Logger } from '../lib/logger';
 import { PersistentCache } from '../lib/persistentCache';
 import { useNetworkStore } from '../stores/useNetworkStore';
@@ -34,7 +33,6 @@ type NavigationProp = NativeStackNavigationProp<RootStackParamList>;
 
 const INITIAL_COORDINATES: [number, number] = [0, 20];
 const SEARCH_RADIUS_KM = 50;
-const SAVED_SPOTS_KEY = 'saved_spot_ids';
 const LOCATION_TIMEOUT_MS = 6000;
 const PORTAL_DIMENSION_COORDINATES: [number, number] = [-124.05915, 44.64155];
 const PORTAL_DIMENSION_URL = 'https://portaldimension.com';
@@ -91,7 +89,6 @@ export default function MapScreen() {
   const portalMarkerRef = useRef<any>(null);
   const regionDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastCoordsRef = useRef<{ lat: number; lng: number } | null>(null);
-  const wasConnectedRef = useRef(isConnected);
   const latestLoadIdRef = useRef(0);
   const [spots, setSpots] = useState<SkateSpot[]>([]);
   const [spotsCenter, setSpotsCenter] = useState<MapCenter | null>(null);
@@ -120,7 +117,7 @@ export default function MapScreen() {
     quest: true,
     shop: true,
   });
-  const [savedSpotIds, setSavedSpotIds] = useState<Set<string>>(new Set());
+  const { savedSpotIds, toggleSave } = useSavedSpotIds(user?.id, isConnected);
   const [spotCondition, setSpotCondition] = useState<string | null>(null);
   const [reportingCondition, setReportingCondition] = useState(false);
 
@@ -130,38 +127,6 @@ export default function MapScreen() {
     SkateEvents.mapOpened();
     void requestLocationPermission();
   }, []);
-
-  // Bookmarks live in the user_saved_spots server table. AsyncStorage only
-  // holds a read fallback; local-only ids reconcile to the server here and
-  // again whenever the connection comes back.
-  const loadSavedSpots = async () => {
-    let localIds: string[] = [];
-    try {
-      const raw = await AsyncStorage.getItem(SAVED_SPOTS_KEY);
-      if (raw) localIds = JSON.parse(raw) as string[];
-    } catch {}
-    if (!user?.id) {
-      setSavedSpotIds(new Set(localIds));
-      return;
-    }
-    try {
-      const { data } = await savedSpotsService.reconcileSavedSpots(user.id, localIds);
-      setSavedSpotIds(new Set(data));
-      await AsyncStorage.setItem(SAVED_SPOTS_KEY, JSON.stringify(data));
-    } catch (error) {
-      Logger.error('Saved spots reconcile failed', error);
-      setSavedSpotIds(new Set(localIds));
-    }
-  };
-
-  useEffect(() => {
-    void loadSavedSpots();
-  }, [user?.id]);
-
-  useEffect(() => {
-    if (!wasConnectedRef.current && isConnected && user?.id) void loadSavedSpots();
-    wasConnectedRef.current = isConnected;
-  }, [isConnected, user?.id]);
 
   useEffect(() => {
     if (!selectedSpot) {
@@ -381,37 +346,6 @@ export default function MapScreen() {
       mapCenter ? { latitude: mapCenter[1], longitude: mapCenter[0] } : {}
     );
   };
-  const toggleSave = async (spot: SkateSpot) => {
-    const previous = new Set(savedSpotIds);
-    const saving = !previous.has(spot.id);
-    const next = new Set(previous);
-    if (saving) next.add(spot.id);
-    else next.delete(spot.id);
-    setSavedSpotIds(next);
-    await AsyncStorage.setItem(SAVED_SPOTS_KEY, JSON.stringify(Array.from(next)));
-
-    // Signed out, or offline: the bookmark stays device-only in AsyncStorage
-    // and reconciles to the server table on sign-in / reconnect.
-    if (!user?.id || !isConnected) return;
-
-    try {
-      if (saving) await savedSpotsService.saveSpot(user.id, spot.id);
-      else await savedSpotsService.unsaveSpot(user.id, spot.id);
-    } catch (error) {
-      Logger.error('Bookmark sync failed', error, { spot_id: spot.id });
-      // Optimistic UI must roll back: never show a bookmark the server
-      // did not confirm.
-      setSavedSpotIds(previous);
-      await AsyncStorage.setItem(SAVED_SPOTS_KEY, JSON.stringify(Array.from(previous)));
-      Alert.alert(
-        'Bookmark not saved',
-        saving
-          ? 'Your bookmark was not saved to your account. Check your connection and try again.'
-          : 'Your bookmark could not be removed. Check your connection and try again.'
-      );
-    }
-  };
-
   const reportCondition = async (condition: string) => {
     if (!user || !selectedSpot || reportingCondition) return;
     setReportingCondition(true);
