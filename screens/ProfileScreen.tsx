@@ -18,6 +18,7 @@ import {
   Map,
   MessageSquare,
   Share2,
+  ShieldCheck,
   Sparkles,
   Trophy,
   UserCheck,
@@ -29,6 +30,7 @@ import { useAuthStore } from '../stores/useAuthStore';
 import { profilesService } from '../lib/profilesService';
 import { UserProfile } from '../types';
 import Button from '../components/ui/Button';
+import ReportButton from '../components/ReportButton';
 import LoadingSkeleton from '../components/ui/LoadingSkeleton';
 
 interface LevelProgress {
@@ -197,6 +199,9 @@ export default function ProfileScreen() {
               <ArrowUpRight color={INK} size={16} />
             </Pressable>
           ) : null}
+          {user?.id && !isOwnProfile && profile?.id && profile.id === targetUserId ? (
+            <ReportButton key={`${user.id}:${profile.id}`} reportedUserId={profile.id} reportedUserName={profile.username} contextType="profile" contextId={profile.id} />
+          ) : null}
         </View>
 
         <View style={s.statRail}>
@@ -260,6 +265,13 @@ export default function ProfileScreen() {
         {isOwnProfile ? (
           <View style={s.accountActions}>
             <Text style={s.accountEyebrow}>ACCOUNT</Text>
+            {user?.app_metadata?.role === 'admin' && (
+              <Pressable accessibilityRole="button" style={s.menuTile} onPress={() => navigation.navigate('ModerationQueue')}>
+                <ShieldCheck color={ACID} size={21} />
+                <Text style={s.menuLabel}>MODERATION</Text>
+                <Text style={s.menuCaption}>Review user reports</Text>
+              </Pressable>
+            )}
             <Button title="Sign Out" onPress={handleSignOut} variant="danger" size="lg" />
             <Button
               title={deletingAccount ? 'Deleting Account…' : 'Delete Account Permanently'}

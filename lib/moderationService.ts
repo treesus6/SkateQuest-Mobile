@@ -2,33 +2,19 @@ import { supabase } from './supabase';
 import { Logger } from './logger';
 import { ServiceError } from './serviceError';
 
-interface UserReport {
+export interface UserReport {
   id: string;
   reporter_id: string;
   reported_user_id: string;
   report_type: 'abuse' | 'harassment' | 'inappropriate_content' | 'fraud' | 'spam' | 'other';
   reason: string;
-  context?: string;
-  context_id?: string;
+  context?: string | null;
+  context_id?: string | null;
   status: 'pending' | 'reviewed' | 'resolved' | 'dismissed';
-  moderator_notes?: string;
-  moderator_id?: string;
-  reviewed_at?: string;
-  created_at: string;
-}
-
-interface ModerationItem {
-  id: string;
-  content_type: 'message' | 'post' | 'profile' | 'comment' | 'review';
-  content_id: string;
-  user_id: string;
-  content_preview?: string;
-  reason_flagged: string;
-  status: 'pending' | 'approved' | 'rejected' | 'flagged';
-  moderator_id?: string;
-  moderator_action?: string;
-  actioned_at?: string;
-  created_at: string;
+  moderator_notes?: string | null;
+  moderator_id?: string | null;
+  reviewed_at?: string | null;
+  created_at: string | null;
 }
 
 interface SuspiciousLocation {
@@ -42,6 +28,32 @@ interface SuspiciousLocation {
   flagged_at?: string;
   is_whitelisted: boolean;
   created_at: string;
+}
+
+const REPORT_FIELDS = 'id,reporter_id,reported_user_id,report_type,reason,context,context_id,status,moderator_notes,moderator_id,reviewed_at,created_at';
+type ClipReport = Pick<UserReport, 'id' | 'context' | 'context_id'>;
+type ClipModerationState = { clip_id: string; hidden: boolean };
+
+function requireClipReport(report: ClipReport) {
+  if (report.context !== 'skatetv_clip' || !report.id || !report.context_id) {
+    throw new Error('A specific SkateTV clip report is required');
+  }
+}
+
+function confirmedClipState(data: unknown, report: ClipReport): ClipModerationState {
+  const result = data as Partial<ClipModerationState> | null;
+  if (!result || typeof result.clip_id !== 'string' || result.clip_id !== report.context_id || typeof result.hidden !== 'boolean') {
+    throw new Error('Clip moderation state was not confirmed');
+  }
+  return { clip_id: result.clip_id, hidden: result.hidden };
+}
+
+async function requireReportAdmin(expectedUserId: string) {
+  const { data, error } = await supabase.auth.getUser();
+  if (error || !data.user || data.user.id !== expectedUserId || data.user.app_metadata?.role !== 'admin') {
+    throw new Error('Moderator access required');
+  }
+  return data.user.id;
 }
 
 export const moderationService = {
@@ -63,8 +75,8 @@ export const moderationService = {
         p_reported_user_id: reportedUserId,
         p_report_type: reportType,
         p_reason: reason,
-        p_context: context,
-        p_context_id: contextId,
+        p_context: context ?? null,
+        p_context_id: contextId ?? null,
       });
 
       if (error) throw error;
@@ -74,6 +86,34 @@ export const moderationService = {
       Logger.error('moderationService.reportUser failed', error);
       throw new ServiceError('Failed to report user', 'REPORT_USER_FAILED', error);
     }
+  },
+
+  // The legacy RPC may return a pending report for another clip by the same
+  // skater. Never show success until the exact clip report is read back.
+  async reportSkateTVClip(
+    reporterId: string,
+    clip: { id: string; user_id: string },
+    reportType: UserReport['report_type'],
+    reason: string
+  ): Promise<string> {
+    if (!reporterId || !clip.id || !clip.user_id || reporterId === clip.user_id ||
+        !reason.trim() || reason.trim().length > 500) {
+      throw new Error('A specific clip and a report reason are required');
+    }
+    const { data: auth, error: authError } = await supabase.auth.getUser();
+    if (authError || auth.user?.id !== reporterId) throw new Error('Sign in again to report this clip');
+    const id = await moderationService.reportUser(
+      reporterId, clip.user_id, reportType, reason.trim(), 'skatetv_clip', clip.id
+    );
+    const { data, error } = await supabase.from('user_reports')
+      .select('id,reporter_id,reported_user_id,context,context_id')
+      .eq('id', id).eq('reporter_id', reporterId).single();
+    if (error || !data || data.id !== id || data.reporter_id !== reporterId ||
+        data.reported_user_id !== clip.user_id || data.context !== 'skatetv_clip' ||
+        data.context_id !== clip.id) {
+      throw new Error('The specific clip report was not confirmed');
+    }
+    return id;
   },
 
   async getUserReports(userId: string): Promise<UserReport[]> {
@@ -92,11 +132,12 @@ export const moderationService = {
     }
   },
 
-  async getPendingReports(limit: number = 50): Promise<UserReport[]> {
+  async getPendingReports(adminId: string, limit: number = 50): Promise<UserReport[]> {
     try {
+      await requireReportAdmin(adminId);
       const { data, error } = await supabase
         .from('user_reports')
-        .select('*')
+        .select(REPORT_FIELDS)
         .eq('status', 'pending')
         .order('created_at', { ascending: true })
         .limit(limit);
@@ -109,101 +150,60 @@ export const moderationService = {
     }
   },
 
+  // Include reviewed reports so an administrator can restore a hidden clip later.
+  async getClipReports(adminId: string, reportId?: string): Promise<UserReport[]> {
+    await requireReportAdmin(adminId);
+    let query = supabase.from('user_reports').select(REPORT_FIELDS).eq('context', 'skatetv_clip');
+    if (reportId) query = query.eq('id', reportId);
+    const { data, error } = await query.order('created_at', { ascending: false }).limit(50);
+    if (error) throw error;
+    return data || [];
+  },
+
+  async getClipModeration(adminId: string, report: ClipReport): Promise<ClipModerationState> {
+    requireClipReport(report);
+    await requireReportAdmin(adminId);
+    const { data, error } = await supabase.rpc('get_skatetv_clip_moderation', { p_report_id: report.id });
+    if (error) throw error;
+    return confirmedClipState(data, report);
+  },
+
+  async setClipHidden(adminId: string, report: ClipReport, hidden: boolean): Promise<ClipModerationState> {
+    requireClipReport(report);
+    await requireReportAdmin(adminId);
+    const { data, error } = await supabase.rpc('set_skatetv_clip_hidden', { p_report_id: report.id, p_hidden: hidden });
+    if (error) throw error;
+    const state = confirmedClipState(data, report);
+    if (state.hidden !== hidden) throw new Error('Requested clip visibility was not confirmed');
+    return state;
+  },
+
   async reviewReport(
     reportId: string,
     moderatorId: string,
-    status: string,
-    notes: string
+    status: 'reviewed' | 'dismissed'
   ): Promise<UserReport> {
     try {
+      if (status !== 'reviewed' && status !== 'dismissed') throw new Error('Invalid review status');
+      const verifiedId = await requireReportAdmin(moderatorId);
       const { data, error } = await supabase
         .from('user_reports')
         .update({
           status,
-          moderator_id: moderatorId,
-          moderator_notes: notes,
+          moderator_id: verifiedId,
           reviewed_at: new Date().toISOString(),
         })
         .eq('id', reportId)
-        .select('*')
+        .eq('status', 'pending')
+        .select(REPORT_FIELDS)
         .single();
 
       if (error) throw error;
-      if (!data) throw new Error('Failed to review report');
+      if (!data || data.id !== reportId || data.status !== status || data.moderator_id !== verifiedId || !data.reviewed_at) throw new Error('Review was not confirmed');
       return data;
     } catch (error) {
       Logger.error('moderationService.reviewReport failed', error);
       throw new ServiceError('Failed to review report', 'REVIEW_REPORT_FAILED', error);
-    }
-  },
-
-  // =========================================================================
-  // MODERATION QUEUE
-  // =========================================================================
-
-  async getModerationQueue(limit: number = 50): Promise<ModerationItem[]> {
-    try {
-      const { data, error } = await supabase
-        .from('content_moderation_queue')
-        .select('*')
-        .eq('status', 'pending')
-        .order('created_at', { ascending: true })
-        .limit(limit);
-
-      if (error) throw error;
-      return data || [];
-    } catch (error) {
-      Logger.error('moderationService.getModerationQueue failed', error);
-      throw new ServiceError('Failed to get moderation queue', 'MOD_QUEUE_FAILED', error);
-    }
-  },
-
-  async approveModerationItem(itemId: string, moderatorId: string): Promise<ModerationItem> {
-    try {
-      const { data, error } = await supabase
-        .from('content_moderation_queue')
-        .update({
-          status: 'approved',
-          moderator_id: moderatorId,
-          actioned_at: new Date().toISOString(),
-        })
-        .eq('id', itemId)
-        .select('*')
-        .single();
-
-      if (error) throw error;
-      if (!data) throw new Error('Failed to approve item');
-      return data;
-    } catch (error) {
-      Logger.error('moderationService.approveModerationItem failed', error);
-      throw new ServiceError('Failed to approve moderation item', 'MOD_APPROVE_FAILED', error);
-    }
-  },
-
-  async rejectModerationItem(
-    itemId: string,
-    moderatorId: string,
-    reason: string
-  ): Promise<ModerationItem> {
-    try {
-      const { data, error } = await supabase
-        .from('content_moderation_queue')
-        .update({
-          status: 'rejected',
-          moderator_id: moderatorId,
-          moderator_action: reason,
-          actioned_at: new Date().toISOString(),
-        })
-        .eq('id', itemId)
-        .select('*')
-        .single();
-
-      if (error) throw error;
-      if (!data) throw new Error('Failed to reject item');
-      return data;
-    } catch (error) {
-      Logger.error('moderationService.rejectModerationItem failed', error);
-      throw new ServiceError('Failed to reject moderation item', 'MOD_REJECT_FAILED', error);
     }
   },
 
@@ -283,30 +283,6 @@ export const moderationService = {
           event: '*',
           schema: 'public',
           table: 'user_reports',
-        },
-        onUpdate
-      )
-      .subscribe();
-
-    return {
-      unsubscribe: () => {
-        subscription.unsubscribe();
-      },
-    };
-  },
-
-  subscribeToPendingQueue(
-    onUpdate: (payload: any) => void
-  ): { unsubscribe: () => void } {
-    const subscription = supabase
-      .channel('moderation_queue_pending')
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'content_moderation_queue',
-          filter: 'status=eq.pending',
         },
         onUpdate
       )

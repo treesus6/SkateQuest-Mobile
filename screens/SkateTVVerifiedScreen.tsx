@@ -34,6 +34,9 @@ import { supabase } from '../lib/supabase';
 import { postSkateTVClip } from '../lib/uploadMedia';
 import { useAuthStore } from '../stores/useAuthStore';
 import { ResizeMode, Video } from '../components/VideoPlayer';
+import { SkateTVClipReport } from '../components/SkateTVClipReport';
+import { BlockSkaterButton, BlockedSkatersPanel } from '../components/SkateTVBlockControls';
+import { readSkateTVBlocks, setSkateTVBlock, type SkateTVBlock } from '../lib/skateTVBlocks';
 
 interface Clip {
   id: string;
@@ -78,9 +81,13 @@ function formatPosted(value: string) {
 
 export default function SkateTVVerifiedScreen() {
   const { user } = useAuthStore();
+  return <SkateTVFeed key={user?.id ?? 'signed-out'} />;
+}
+
+function SkateTVFeed() {
+  const { user } = useAuthStore();
   const navigation = useNavigation();
   const posting = useRef(false);
-  const request = useRef(0);
   const [search, setSearch] = useState('');
   const [clips, setClips] = useState<Clip[]>([]);
   const [likedClipIds, setLikedClipIds] = useState<Set<string>>(new Set());
@@ -89,6 +96,10 @@ export default function SkateTVVerifiedScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [blocks, setBlocks] = useState<SkateTVBlock[]>([]);
+  const [blocksBusy, setBlocksBusy] = useState(false);
+  const loadVersion = useRef(0);
+  const mutatingBlock = useRef(false);
 
   const [uploadModal, setUploadModal] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -100,8 +111,11 @@ export default function SkateTVVerifiedScreen() {
   const [uploadPark, setUploadPark] = useState('');
 
   const loadClips = useCallback(async () => {
-    const ticket = ++request.current;
+    const version = ++loadVersion.current;
     try {
+      const ownBlocks = user?.id ? await readSkateTVBlocks(user.id) : [];
+      if (version !== loadVersion.current) return;
+      setBlocks(ownBlocks);
       setLoadError(null);
       let query = supabase
         .from('skatetv_clips')
@@ -113,8 +127,9 @@ export default function SkateTVVerifiedScreen() {
 
       const { data, error } = await query;
       if (error) throw error;
-      if (ticket !== request.current) return;
-      const rows = (data ?? []) as unknown as Clip[];
+      if (version !== loadVersion.current) return;
+      const blockedIds = new Set(ownBlocks.map(row => row.blocked_user_id));
+      const rows = ((data ?? []) as unknown as Clip[]).filter(row => !blockedIds.has(row.user_id));
       setClips(rows);
 
       if (user?.id && rows.length > 0) {
@@ -123,19 +138,19 @@ export default function SkateTVVerifiedScreen() {
           .select('clip_id')
           .eq('user_id', user.id)
           .in('clip_id', rows.map(row => row.id));
-        if (ticket !== request.current) return;
+        if (version !== loadVersion.current) return;
         if (likesError) throw likesError;
         setLikedClipIds(new Set((likes ?? []).map((item: any) => String(item.clip_id))));
       } else {
         setLikedClipIds(new Set());
       }
     } catch (error: any) {
-      if (ticket !== request.current) return;
+      if (version !== loadVersion.current) return;
       console.error('SkateTV load failed:', error);
       setClips([]);
       setLoadError(error?.message || 'SkateTV could not load right now.');
     } finally {
-      if (ticket === request.current) {
+      if (version === loadVersion.current) {
         setLoading(false);
         setRefreshing(false);
       }
@@ -146,8 +161,31 @@ export default function SkateTVVerifiedScreen() {
     setSelectedClipId(null);
     setLoading(true);
     void loadClips();
-    return () => { request.current++; };
+    return () => { loadVersion.current++; };
   }, [loadClips]);
+
+  const changeBlock = useCallback(async (targetId: string, blocked: boolean) => {
+    if (!user?.id || mutatingBlock.current) throw new Error('Block action unavailable');
+    mutatingBlock.current = true;
+    setBlocksBusy(true);
+    try {
+      const rows = await setSkateTVBlock(user.id, targetId, blocked);
+      ++loadVersion.current;
+      setBlocks(rows);
+      setSelectedClipId(null);
+      if (blocked) setClips(current => current.filter(clip => clip.user_id !== targetId));
+      await loadClips();
+    } catch (error) {
+      ++loadVersion.current;
+      setSelectedClipId(null);
+      setClips([]);
+      await loadClips();
+      throw error;
+    } finally {
+      mutatingBlock.current = false;
+      setBlocksBusy(false);
+    }
+  }, [loadClips, user?.id]);
 
   const toggleLike = async (clip: Clip) => {
     if (!user?.id) {
@@ -333,7 +371,7 @@ export default function SkateTVVerifiedScreen() {
             <TouchableOpacity
               key={tab}
               style={[s.tab, selected && s.tabSelected]}
-              onPress={() => setActiveTab(tab)}
+              disabled={blocksBusy} onPress={() => setActiveTab(tab)}
             >
               {tab === 'recent'
                 ? <Flame color={selected ? INK : '#7F8793'} size={15} strokeWidth={2.8} />
@@ -343,6 +381,8 @@ export default function SkateTVVerifiedScreen() {
           );
         })}
       </View>
+
+      {user?.id && <BlockedSkatersPanel rows={blocks} busy={blocksBusy} onChange={changeBlock} />}
 
       <TextInput
         accessibilityLabel="Search loaded clips by creator, trick, spot or title"
@@ -374,7 +414,7 @@ export default function SkateTVVerifiedScreen() {
         </View>
       ) : null}
     </>
-  ), [search, activeTab, clips.length, loadClips, loadError, totalLikes, totalViews]);
+  ), [search, activeTab, clips.length, loadClips, loadError, totalLikes, totalViews, user?.id, blocks, blocksBusy, changeBlock]);
 
   return (
     <SafeAreaView style={s.container} edges={['top']}>
@@ -396,6 +436,7 @@ export default function SkateTVVerifiedScreen() {
               refreshing={refreshing}
               tintColor={ORANGE}
               onRefresh={() => {
+                if (blocksBusy) return;
                 setRefreshing(true);
                 void loadClips();
               }}
@@ -481,6 +522,12 @@ export default function SkateTVVerifiedScreen() {
                       <Text style={s.watchText}>{playing ? 'CLOSE PLAYER' : 'WATCH IN APP'}</Text>
                     </TouchableOpacity>
                   </View>
+                  {user?.id && item.user_id && user.id !== item.user_id ? (
+                    <View>
+                    <SkateTVClipReport key={user.id + ':' + item.id} actorId={user.id} clip={item} />
+                      <BlockSkaterButton targetId={item.user_id} username={profileName(item)} busy={blocksBusy} onChange={changeBlock} />
+                    </View>
+                  ) : null}
                 </View>
               </View>
             );
