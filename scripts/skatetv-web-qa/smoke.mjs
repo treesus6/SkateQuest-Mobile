@@ -19,14 +19,14 @@ for (const username of ['QAChromium','QAWebKit']) {
  actors.push({id:user.id,email,password,username,client});
 }
 const evidence='/tmp/skq-skatetv-web-evidence';await mkdir(evidence,{recursive:true});
-async function open(browserType,device,actor,fn){
- const browser=await browserType.launch({headless:true});try{
+async function open(browserType,device,actor,fn,channel){
+ const browser=await browserType.launch({headless:true,...(channel?{channel}:{})});try{
  const page=await browser.newPage(device);page.setDefaultTimeout(45000);page.on('dialog',d=>d.accept());
  try{
  await page.goto(base+'/skate-tv');await page.getByPlaceholder('Email').fill(actor.email);await page.getByPlaceholder('Password').fill(actor.password);await page.getByText('Sign In',{exact:true}).click();await page.waitForURL(u=>u.pathname==='/skate-tv',{timeout:45000});await page.getByText('POST CLIP',{exact:true}).waitFor();
  assert.equal(await page.getByText('SKATETV DID NOT LOAD',{exact:true}).count(),0);
  await fn(page);
- }catch(e){await page.screenshot({path:join(evidence,browserType.name()+'-terminal.png'),mask:[page.locator('input,textarea')]}).catch(()=>{});await writeFile(join(evidence,browserType.name()+'-terminal.txt'),(await page.locator('body').innerText().catch(()=>'' )).replaceAll(actor.email,'[redacted]').replaceAll(actor.password,'[redacted]'));throw e;}
+ }catch(e){await page.screenshot({path:join(evidence,(channel??browserType.name())+'-terminal.png'),mask:[page.locator('input,textarea')]}).catch(()=>{});await writeFile(join(evidence,(channel??browserType.name())+'-terminal.txt'),(await page.locator('body').innerText().catch(()=>'' )).replaceAll(actor.email,'[redacted]').replaceAll(actor.password,'[redacted]'));throw e;}
  }finally{await browser.close();}
 }
 async function pick(page,file,title){
@@ -57,8 +57,42 @@ async function playback(page,title,clip){
  assert.equal(await video.evaluate(v=>v.currentSrc),clip.video_url);
  await page.getByText('CLOSE PLAYER',{exact:true}).click();console.log('PASS peer feed reload and actual decoded video playback',title);
 }
+// Independent native HTMLMediaElement control uses the exact uploaded URL, not a
+// substituted video or an app mock. Compare same H.264 bitstream in MOV and MP4.
+async function rawDecode(page,clip,label){
+ const result=await page.evaluate(async url=>{
+  const v=document.createElement('video');v.muted=true;v.playsInline=true;
+  const types={mov:v.canPlayType('video/quicktime'),mp4:v.canPlayType('video/mp4; codecs="avc1.64000c"')};
+  v.src=url;document.body.appendChild(v);
+  try{
+   await Promise.race([v.play(),new Promise((_,reject)=>setTimeout(()=>reject(new Error('play timeout')),10000))]);
+   for(let i=0;i<50;i++){if(v.currentTime>0.35&&v.readyState>=2&&v.videoWidth>0)return {decoded:true,types,time:v.currentTime,width:v.videoWidth};await new Promise(r=>setTimeout(r,200));}
+   return {decoded:false,types,error:'no decoded frame/time advance',mediaError:v.error?.code??null};
+  }catch(e){return {decoded:false,types,error:e.name+': '+e.message,mediaError:v.error?.code??null};}
+  finally{v.pause();v.removeAttribute('src');v.load();v.remove();}
+ },clip.video_url);
+ console.log('CODEC CONTROL '+label+' '+JSON.stringify(result));
+ return result;
+}
+async function fallback(page,title){
+ await page.reload();await page.getByText(title,{exact:true}).waitFor();
+ const card=page.getByText(title,{exact:true}).locator('xpath=ancestor::div[.//*[text()="WATCH IN APP"]][1]');
+ await card.getByText('WATCH IN APP',{exact:true}).click();
+ await page.getByText('This clip couldn’t play on this device. Try another browser or an H.264 MP4 version.',{exact:true}).waitFor({timeout:15000});
+ await page.getByText('CLOSE PLAYER',{exact:true}).click();
+}
+const failed=[];
+async function inspectFormat(page,title,clip,label,required){
+ const raw=await rawDecode(page,clip,label);
+ if(raw.decoded){await playback(page,title,clip);return;}
+ // Native decoder failures cannot be passed off as successful playback.
+ await fallback(page,title);
+ console.log('UNSUPPORTED '+label+': actual decoder failed, app fallback verified');
+ if(required)failed.push(label+' did not decode: '+raw.error);
+}
 try {
- let first,second;
+ let first,second,mp4;
+
  await open(chromium,{viewport:{width:900,height:800}},actors[0],async page=>{
  first=await post(page,actors[0],'clip.webm','QA Chromium WebM','video/webm');
  await pick(page,'clip.webm','QA deliberate rejected post');
@@ -76,8 +110,17 @@ try {
  assert.equal(must('peer read of WebM',await actors[1].client.from('skatetv_clips').select('id').eq('id',first.id).single()).id,first.id);
  await page.reload();await page.getByText('QA Chromium WebM',{exact:true}).waitFor();
  await playback(page,'QA WebKit QuickTime',second);
+ mp4=await post(page,actors[1],'clip.mp4','QA WebKit H264 MP4','video/mp4');
+ await inspectFormat(page,'QA WebKit H264 MP4',mp4,'WebKit H264 MP4',true);
  });
- await open(chromium,{viewport:{width:900,height:800}},actors[0],async page=>{await playback(page,'QA WebKit QuickTime',second);});
+ await open(chromium,{viewport:{width:900,height:800}},actors[0],async page=>{
+ await inspectFormat(page,'QA WebKit QuickTime',second,'bundled Chromium QuickTime',false);
+ await inspectFormat(page,'QA WebKit H264 MP4',mp4,'bundled Chromium H264 MP4',false);
+ });
+ await open(chromium,{viewport:{width:900,height:800}},actors[0],async page=>{
+ await inspectFormat(page,'QA WebKit H264 MP4',mp4,'branded Chrome H264 MP4',true);
+ await inspectFormat(page,'QA WebKit QuickTime',second,'branded Chrome QuickTime',true);
+ },'chrome');
  await open(chromium,{viewport:{width:900,height:800}},actors[0],async page=>{
  await page.getByText('POST CLIP',{exact:true}).click();
  const chooser=page.waitForEvent('filechooser');await page.getByText('CHOOSE A REAL SKATE VIDEO',{exact:true}).click();await(await chooser).setFiles(join(process.env.FIXTURE_DIR,'invalid.jpg'));
@@ -89,6 +132,6 @@ try {
  });
  const attacker=actors[1].client;const foreign=await attacker.storage.from('skatetv-clips').upload('clips/'+actors[0].id+'/foreign.webm',await readFile(join(process.env.FIXTURE_DIR,'clip.webm')),{contentType:'video/webm'});assert(foreign.error,'Foreign owner path accepted');
  const res=await attacker.from('skatetv_clips').insert({user_id:actors[0].id,title:'Forged',video_url:first.video_url,likes:0,views:0,featured:false});assert(res.error,'Foreign clip row accepted');
- const read=await fetch(first.video_url);assert(read.ok);console.log('PASS cross-account owner RLS, real Storage and feed persistence');
+ const read=await fetch(first.video_url);assert(read.ok);console.log('PASS cross-account owner RLS, real Storage and feed persistence');assert.deepEqual(failed,[],'Required cross-browser decoding still blocked; see codec controls');
 }finally{await new Promise(ok=>server.close(ok));}
 

@@ -16,6 +16,11 @@ case "${1:?prepare|test|stop}" in
    -f "$ROOT/scripts/moderation-proof-local/skatetv-hide-proposal.sql"
   ffmpeg -v error -f lavfi -i testsrc2=s=160x160:r=12 -t 4 -an -c:v libvpx-vp9 "$dir/clip.webm"
   ffmpeg -v error -f lavfi -i testsrc2=s=160x160:r=12 -t 4 -an -c:v libx264 -pix_fmt yuv420p -movflags +faststart "$dir/clip.mov"
+  # Identical H.264 elementary stream; only MOV vs MP4 container differs.
+  ffmpeg -v error -i "$dir/clip.mov" -map 0:v:0 -c copy -movflags +faststart "$dir/clip.mp4"
+  ffprobe -v error -show_entries stream=codec_name,profile,pix_fmt -show_entries format=format_name -of json "$dir/clip.mov"
+  ffprobe -v error -show_entries stream=codec_name,profile,pix_fmt -show_entries format=format_name -of json "$dir/clip.mp4"
+  test "$(ffmpeg -v error -i "$dir/clip.mov" -map 0:v:0 -c copy -f h264 - | sha256sum)" = "$(ffmpeg -v error -i "$dir/clip.mp4" -map 0:v:0 -c copy -f h264 - | sha256sum)"
   ffmpeg -v error -f lavfi -i color=c=blue:s=32x32 -frames:v 1 -threads 1 "$dir/invalid.jpg";;
  test)
   dir="$(cat "$pointer")";[[ "$dir" == /tmp/skq-skatetv-local-* && -d "$dir" ]];source "$dir/local-status.env"
