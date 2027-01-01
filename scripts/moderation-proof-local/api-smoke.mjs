@@ -221,6 +221,71 @@ assert.deepEqual(await clipRead(unblockedOwner,clipA),[{id:clipA}]);
 assert.deepEqual(await clipRead(unblockedTarget,ownClip),[{id:ownClip}]);
 assert.deepEqual(ok(await like(unblockedOwner,clipA)),{liked:false,likes:1});
 assert.deepEqual(ok(await view(unblockedOwner,clipA)),{views:2});
-assert.equal(ok(await clipReport(unblockedOwner,pendingClip))!==null,true);
+const pendingReportId=ok(await clipReport(unblockedOwner,pendingClip));
+assert.ok(pendingReportId);
 console.log('PASS persisted block/unblock, reciprocal feed and like/view/judge denial, unchanged counters, own/curated/unrelated feed, existing report privacy, unrelated engagement/idempotency and fresh-login restore');
 console.log('NOTE proposal only: public video URLs remain public; no claim of global block, moderation removal, device UI, or production rollout.');
+
+// Safety moderation is distinct from peer judging and report workflow status.
+assert.deepEqual(await clipRead(unblockedOwner,clipB),[{id:clipB}]);
+assert.equal(ok(await table(moderator).select('status').eq('id',clipBId).single()).status,'reviewed');
+console.log('PASS baseline: reviewing a report does not hide the reported clip');
+applyLocal('./skatetv-hide-proposal.sql');
+const getHidden=(c,id)=>c.rpc('get_skatetv_clip_moderation',{p_report_id:id});
+const setHidden=(c,id,hidden)=>c.rpc('set_skatetv_clip_hidden',{p_report_id:id,p_hidden:hidden});
+// Wait only for the newly registered RPC schema cache; do not retry failed tests.
+let ready;
+for(let i=0;i<30;i++){
+ ready=await getHidden(moderator,pendingReportId);
+ if(ready.error?.code!=='PGRST202')break;
+ await new Promise(resolve=>setTimeout(resolve,500));
+}
+assert.deepEqual(ok(ready),{clip_id:pendingClip,hidden:false});
+await deny(getHidden(unblockedOwner,pendingReportId),'reporter cannot read moderation state');
+await deny(setHidden(unblockedOwner,pendingReportId,true),'reporter cannot hide');
+await deny(setHidden(unblockedTarget,pendingReportId,true),'clip owner cannot hide through moderator RPC');
+await deny(setHidden(forged,pendingReportId,true),'forged user_metadata admin cannot hide');
+assert.ok((await setHidden(anonymous,pendingReportId,true)).error);
+await deny(setHidden(moderator,randomUUID(),true),'missing report','P0001');
+await deny(setHidden(moderator,legacySameOwner,true),'legacy non-clip report','P0001');
+await deny(setHidden(moderator,pendingReportId,null),'missing intended state','P0001');
+const pendingBefore=ok(await clips(service).select('review_status,stomped_votes,bail_votes,likes,views').eq('id',pendingClip).single());
+assert.equal(pendingBefore.review_status,'pending');
+const adminReload=await login(m);
+const results=await Promise.all([setHidden(moderator,pendingReportId,true),setHidden(adminReload,pendingReportId,true)]);
+for(const res of results)assert.deepEqual(ok(res),{clip_id:pendingClip,hidden:true});
+assert.deepEqual(ok(await getHidden(await login(m),pendingReportId)),{clip_id:pendingClip,hidden:true});
+const audit=()=>execFileSync('psql',[DB_URL,'-X','-At','--set=ON_ERROR_STOP=1','-c',"select hidden::text || ':' || report_id || ':' || actor_id || ':' || changed_at from skatetv_private.clip_moderation where clip_id='"+pendingClip+"'"],{encoding:'utf8'}).trim();
+const hiddenAudit=audit();
+assert.ok(hiddenAudit.startsWith('true:'+pendingReportId+':'+m.id+':'));
+assert.deepEqual(ok(await setHidden(adminReload,pendingReportId,true)),{clip_id:pendingClip,hidden:true});
+assert.equal(audit(),hiddenAudit,'retry must not rewrite audit state');
+const freshViewer=await login(a),freshUploader=await login(b),freshAdmin=await login(m);
+for(const c of [freshViewer,stranger,freshAdmin]){
+ assert.deepEqual(await clipRead(c,pendingClip),[]);
+ await deny(like(c,pendingClip),'hidden clip like','P0001');
+ await deny(view(c,pendingClip),'hidden clip view','P0001');
+ await deny(judge(c,pendingClip),'hidden clip judge','P0001');
+}
+assert.deepEqual(await clipRead(freshUploader,pendingClip),[{id:pendingClip}]);
+await deny(like(freshUploader,pendingClip),'hidden owner engagement','P0001');
+await deny(view(freshUploader,pendingClip),'hidden owner view counter','P0001');
+assert.deepEqual(await clipRead(freshViewer,clipA),[{id:clipA}]);
+assert.deepEqual(await clipRead(freshViewer,curatedClip),[{id:curatedClip}]);
+assert.deepEqual(ok(await clips(service).select('review_status,stomped_votes,bail_votes,likes,views').eq('id',pendingClip).single()),pendingBefore);
+assert.equal(ok(await table(freshViewer).select('status').eq('id',pendingReportId).single()).status,'pending');
+assert.deepEqual(ok(await table(freshUploader).select('id').eq('id',pendingReportId)),[]);
+assert.ok((await freshViewer.schema('skatetv_private').from('clip_moderation').select('*')).error);
+assert.deepEqual(ok(await setHidden(freshAdmin,pendingReportId,false)),{clip_id:pendingClip,hidden:false});
+assert.deepEqual(ok(await getHidden(await login(m),pendingReportId)),{clip_id:pendingClip,hidden:false});
+assert.ok(audit().startsWith('false:'+pendingReportId+':'+m.id+':'));
+assert.deepEqual(await clipRead(await login(a),pendingClip),[{id:pendingClip}]);
+assert.equal(ok(await judge(freshAdmin,pendingClip)).status,'APPROVED');
+assert.deepEqual(ok(await setHidden(freshAdmin,clipBId,true)),{clip_id:clipB,hidden:true});
+assert.deepEqual(await clipRead(freshViewer,clipB),[]);
+assert.deepEqual(ok(await clips(freshAdmin).delete().eq('id',clipB).select('id')),[]);
+assert.deepEqual(ok(await clips(freshUploader).delete().eq('id',clipB).select('id')),[{id:clipB}]);
+assert.equal(ok(await table(freshViewer).select('status').eq('id',clipBId).single()).status,'reviewed');
+await deny(getHidden(freshAdmin,clipBId),'deleted clip retains report but cannot be moderated','P0001');
+console.log('PASS trusted moderator hide/restore, unauthorized/forged/legacy report denial, concurrent retry and private action state, hidden feed/engagement denial, preserved peer adjudication and report status, owner deletion and fresh-login restore');
+console.log('NOTE review-only hide is not deletion or revocation of public media URL. Owner keeps access; audit state lasts while clip exists; no UI or production changes.');

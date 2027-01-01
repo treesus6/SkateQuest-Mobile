@@ -132,3 +132,7 @@ grant execute on function public.record_skatetv_view(uuid),public.toggle_skatetv
 notify pgrst, 'reload schema';
 
 grant select on public.skatetv_clips to anon;
+
+-- Mirror live owner DELETE; moderation must not break owner deletion.
+grant delete on public.skatetv_clips to authenticated;
+create policy users_delete_own_clips on public.skatetv_clips for delete to authenticated using(user_id=(select auth.uid()));
