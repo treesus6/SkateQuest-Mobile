@@ -1,0 +1,31 @@
+name: Crew Battles identity and Realtime (disposable local Supabase)
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/qa-crew-battle-identity-local.yml'
+      - 'scripts/crew-battle-identity-proof-local/**'
+      - 'supabase/migrations/*crew*battle*'
+permissions:
+  contents: read
+concurrency:
+  group: qa-crew-battle-identity-local-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.22.1'
+          cache: npm
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.79.0
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Install psql if needed
+        run: command -v psql || (sudo apt-get update -qq && sudo apt-get install -y postgresql-client)
+      - name: Real local Auth and Crew Battles Realtime persistence
+        run: CHECKOUT="$PWD" bash scripts/crew-battle-identity-proof-local/run-api-local.sh
