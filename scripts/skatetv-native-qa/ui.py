@@ -484,6 +484,31 @@ def main():
     checkpoint('peer-player')
     (EVIDENCE/'media-codecs.txt').write_text(adb('shell','dumpsys','media.codec'))
     readback('peer')
+    tap_visible_action('CLOSE PLAYER',scroll=True)
+    tap_visible_action('Report clip',scroll=True)
+    wait('Report this clip',scroll=True)
+    tap_visible_action('Spam',scroll=True)
+    enter('What happened?', 'QA%snative%sreport','email',scroll=True)
+    dismiss_keyboard_if_visible('clip-report')
+    tap_visible_action('Submit clip report',scroll=True)
+    wait('Clip report confirmed. Moderators can review it.',attempts=20,scroll=True)
+    checkpoint('peer-report-confirmed')
+    readback('peer-report')
+    tap_visible_action('Block skater',scroll=True)
+    tap_visible_action('Confirm block',scroll=True)
+    readback('peer-block')
+    adb('shell','am','force-stop',PACKAGE)
+    launch_foreground('skate-tv')
+    wait('Blocked skaters (1)',attempts=24)
+    checkpoint('peer-block-after-cold-relaunch')
+    readback('peer-block')
+    tap_visible_action('Blocked skaters (1)')
+    tap_visible_action('Unblock skater',scroll=True)
+    tap_visible_action('Confirm unblock',scroll=True)
+    wait('Blocked skaters (0)',attempts=20)
+    wait('QA Native MP4',attempts=24,scroll=True)
+    checkpoint('peer-unblock-visible')
+    readback('peer-unblock')
     print('PASS native signed APK real system picker, video post, owner bytes and fresh peer feed/view RPC after restart; playback codec evidence retained separately.',flush=True)
 
 try:
@@ -501,3 +526,4 @@ finally:
     except AssertionError: raise
     except Exception as e:
         print('Unable to collect final QA diagnostics:',type(e).__name__,file=sys.stderr)
+

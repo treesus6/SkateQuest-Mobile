@@ -244,3 +244,83 @@ grant execute on function public.toggle_skatetv_like(uuid),public.record_skatetv
 -- Fault injection only: deterministic actual CHECK rejection after Storage upload for recovery proof.
 alter table public.skatetv_clips add constraint qa_forced_rejection check(title <> 'QA deliberate rejected post');
 notify pgrst,'reload schema';
+
+
+-- Add live-relevant report, block and vote-junction contracts for combined-source QA.
+create table public.user_reports(
+ id uuid primary key default gen_random_uuid(),
+ reporter_id uuid not null references public.profiles(id) on delete cascade,
+ reported_user_id uuid not null references public.profiles(id) on delete cascade,
+ report_type text not null check(report_type in ('abuse','harassment','inappropriate_content','fraud','spam','other')),
+ reason text not null, context text, context_id text,
+ status text default 'pending' check(status in ('pending','reviewed','resolved','dismissed')),
+ moderator_notes text, moderator_id uuid references public.profiles(id) on delete set null,
+ reviewed_at timestamptz, created_at timestamptz default now()
+);
+grant select,insert,update on public.user_reports to anon,authenticated;
+alter table public.user_reports enable row level security;
+create policy "Users can submit reports" on public.user_reports for insert to authenticated
+ with check (reporter_id = (select auth.uid()));
+create policy "Users can view their own reports" on public.user_reports for select to authenticated
+ using ((reporter_id = (select auth.uid())) or (reported_user_id = (select auth.uid()))
+ or coalesce(((select auth.jwt())->'app_metadata'->>'role'),'')='admin');
+create policy "Admins can update report status" on public.user_reports for update to authenticated
+ using (coalesce(((select auth.jwt())->'app_metadata'->>'role'),'')='admin')
+ with check (coalesce(((select auth.jwt())->'app_metadata'->>'role'),'')='admin');
+CREATE OR REPLACE FUNCTION public.report_user(p_reporter_id uuid, p_reported_user_id uuid, p_report_type text, p_reason text, p_context text, p_context_id text)
+ RETURNS uuid LANGUAGE plpgsql SET search_path TO 'public'
+AS $function$ declare v_id uuid; begin if auth.uid() is null or auth.uid()<>p_reporter_id then raise exception 'not authorized'; end if; if p_reporter_id=p_reported_user_id then raise exception 'cannot report yourself'; end if; select id into v_id from user_reports where reporter_id=p_reporter_id and reported_user_id=p_reported_user_id and created_at>now()-interval '24 hours' and status='pending' limit 1; if v_id is not null then return v_id; end if; insert into user_reports(reporter_id,reported_user_id,report_type,reason,context,context_id) values(p_reporter_id,p_reported_user_id,p_report_type,p_reason,p_context,p_context_id) returning id into v_id; return v_id; end $function$;
+revoke execute on function public.report_user(uuid,uuid,text,text,text,text) from public,anon;
+grant execute on function public.report_user(uuid,uuid,text,text,text,text) to authenticated;
+
+grant select,insert,update,delete on public.profiles,public.user_reports to service_role;
+create table public.blocked_users(
+ id uuid primary key default gen_random_uuid(),
+ user_id uuid references public.profiles(id) on delete cascade,
+ blocked_user_id uuid references public.profiles(id) on delete cascade,
+ blocked_at timestamp default now(),
+ unique(user_id,blocked_user_id)
+);
+alter table public.blocked_users enable row level security;
+grant select,insert,update,delete on public.blocked_users to authenticated,service_role;
+create policy "Users can view own blocked users" on public.blocked_users for select to authenticated using(user_id=(select auth.uid()));
+create policy "Users can block users" on public.blocked_users for insert to authenticated with check(user_id=(select auth.uid()));
+create policy "Users can unblock users" on public.blocked_users for delete to authenticated using(user_id=(select auth.uid()));
+create policy "Admins can view blocked users" on public.blocked_users for select to authenticated using(exists(select 1 from public.profiles p where p.id=(select auth.uid()) and p.role in ('admin','moderator')));
+create table public.spotlight_clip_votes(
+ clip_id uuid not null references public.skatetv_clips(id) on delete cascade,
+ user_id uuid not null references public.profiles(id) on delete cascade,
+ vote text not null check(vote in ('stomped','bail')), created_at timestamptz not null default now(),
+ primary key(clip_id,user_id)
+);
+
+alter table public.spotlight_clip_votes enable row level security;
+revoke insert,update,delete on public.spotlight_clip_votes from public,anon,authenticated;
+grant select on public.spotlight_clip_votes to authenticated,anon,service_role;
+create policy spotlight_clip_votes_read_own on public.spotlight_clip_votes for select to authenticated using(user_id=(select auth.uid()));
+CREATE OR REPLACE FUNCTION public.judge_spotlight_clip(p_clip_id uuid, p_vote text)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare v_user uuid:=auth.uid();v_clip public.skatetv_clips%rowtype;v_up integer;v_down integer;v_status text;
+begin
+ if v_user is null then raise exception 'authentication required';end if;
+ if p_vote is null or p_vote not in ('stomped','bail') then raise exception 'invalid vote';end if;
+ select * into v_clip from public.skatetv_clips where id=p_clip_id for update;
+ if not found then raise exception 'clip not found';end if;
+ if v_clip.user_id=v_user then raise exception 'cannot judge own submission';end if;
+ if v_clip.review_status<>'pending' then raise exception 'clip no longer pending';end if;
+ if exists(select 1 from public.spotlight_clip_votes where clip_id=p_clip_id and user_id=v_user) then raise exception 'already voted';end if;
+ insert into public.spotlight_clip_votes(clip_id,user_id,vote) values(p_clip_id,v_user,p_vote);
+ select count(*) filter(where vote='stomped'),count(*) filter(where vote='bail') into v_up,v_down from public.spotlight_clip_votes where clip_id=p_clip_id;
+ v_status:=case when v_up+v_down<3 then 'pending' when v_up>v_down then 'approved' else 'rejected' end;
+ update public.skatetv_clips set stomped_votes=v_up,bail_votes=v_down,review_status=v_status where id=p_clip_id;
+ return jsonb_build_object('success',true,'status',upper(v_status),'judge_xp',0,'xp_earned',0,'bonus_xp',0);
+end;$function$;
+
+revoke execute on function public.record_skatetv_view(uuid),public.toggle_skatetv_like(uuid),public.judge_spotlight_clip(uuid,text) from public,anon;
+grant execute on function public.record_skatetv_view(uuid),public.toggle_skatetv_like(uuid),public.judge_spotlight_clip(uuid,text) to authenticated,service_role;
+notify pgrst, 'reload schema';
+

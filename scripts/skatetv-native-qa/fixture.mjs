@@ -13,9 +13,24 @@ if(stage==='seed'){
  }
  await writeFile(process.env.FIXTURE_STATE,JSON.stringify(state),{mode:0o600});
 }else{
- const state=JSON.parse(await readFile(process.env.FIXTURE_STATE,'utf8'));const actor=state[stage];assert(actor);
+ const state=JSON.parse(await readFile(process.env.FIXTURE_STATE,'utf8'));const actor=state[stage.split("-")[0]];assert(actor);
  const c=createClient(process.env.API_URL,process.env.ANON_KEY,opts);must('fresh Auth',await c.auth.signInWithPassword({email:actor.email,password:actor.password}));
- const clip=must('clip row readback',await c.from('skatetv_clips').select('*,profiles(username)').eq('title','QA Native MP4').single());
+ if(stage==='peer-block'||stage==='peer-unblock'){
+  const rows=must('authenticated block persistence',await c.from('blocked_users').select('user_id,blocked_user_id').eq('user_id',actor.id));
+  const feed=must('authenticated clip visibility',await c.from('skatetv_clips').select('id').eq('title','QA Native MP4'));
+  if(stage==='peer-block'){assert.deepEqual(rows,[{user_id:actor.id,blocked_user_id:state.owner.id}]);assert.deepEqual(feed,[]);}
+  else{assert.deepEqual(rows,[]);assert.equal(feed.length,1);}
+  console.log('PASS native persisted '+stage+' and matching REST visibility');process.exit(0);
+ }
+ if(stage==='peer-report'){
+  const reports=must('report readback',await c.from('user_reports').select('id,reporter_id,reported_user_id,context,context_id,reason,status').eq('reporter_id',actor.id));
+  const feed=must('reported clip readback',await c.from('skatetv_clips').select('id').eq('title','QA Native MP4').single());
+  assert.equal(reports.length,1);const row=reports[0];assert.equal(row.reported_user_id,state.owner.id);assert.equal(row.context,'skatetv_clip');assert.equal(row.context_id,feed.id);assert.equal(row.reason,'QA native report');assert.equal(row.status,'pending');
+  const owner=createClient(process.env.API_URL,process.env.ANON_KEY,opts);must('fresh owner Auth',await owner.auth.signInWithPassword({email:state.owner.email,password:state.owner.password}));
+  assert.deepEqual(must('report subject privacy',await owner.from('user_reports').select('id').eq('id',row.id)),[]);
+  console.log('PASS native ordinary report exact clip readback and subject privacy');process.exit(0);
+ }
+ const clip=must('clip row readback',await c.from('skatetv_clips').select('*,profiles!skatetv_clips_user_id_fkey(username)').eq('title','QA Native MP4').single());
  assert.equal(clip.user_id,state.owner.id);assert.equal(clip.profiles.username,state.owner.username);assert.equal(clip.review_status,'unreviewed');assert.equal(clip.featured,false);
  const url=new URL(clip.video_url);assert.equal(url.origin,'http://10.0.2.2:54321');assert(url.pathname.includes('/clips/'+state.owner.id+'/'));
  const local=new URL(url.pathname,process.env.API_URL);const response=await fetch(local);assert(response.ok);assert.equal(response.headers.get('content-type')?.split(';')[0],'video/mp4');
@@ -31,3 +46,4 @@ if(stage==='seed'){
  if(stage==='peer'){assert.equal(clip.views,1);const viewed=must('peer view readback',await c.from('skatetv_views').select('clip_id,user_id').eq('clip_id',clip.id).single());assert.equal(viewed.user_id,actor.id);}
  else assert.equal(clip.views,0);
 }
+

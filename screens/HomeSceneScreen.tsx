@@ -98,7 +98,7 @@ export default function HomeSceneScreen() {
         .limit(4),
       supabase
         .from('skatetv_clips')
-        .select('id,title,thumbnail_url,likes,views,trick_name,park_name,created_at,profiles(username)')
+        .select('id,title,thumbnail_url,likes,views,trick_name,park_name,created_at,profiles!skatetv_clips_user_id_fkey(username)')
         .order('created_at', { ascending: false })
         .limit(8),
       supabase
