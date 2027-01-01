@@ -12,6 +12,27 @@ DO $$ declare h uuid; marker jsonb; discovered jsonb; saved uuid; second jsonb; 
  exception when others then assert sqlerrm='A fresh accurate location is required'; end;
  marker:=public.request_virtual_hunt_marker(h,45.6031142,-122.7604865,10);
  token:=(marker->>'token')::uuid;
+ -- Expiry and reissuing a marker both invalidate the old token.
+ update private.hunt_markers set expires_at=now() where hunt_id=h and user_id=auth.uid();
+ begin
+  perform public.redeem_virtual_hunt_marker(token,45.6031142,-122.7604865,10,'starter');raise exception 'Expired marker accepted';
+ exception when others then assert sqlerrm='Marker is invalid or expired';end;
+ marker:=public.request_virtual_hunt_marker(h,45.6031142,-122.7604865,10);
+ token:=(marker->>'token')::uuid;
+ marker:=public.request_virtual_hunt_marker(h,45.6031142,-122.7604865,10);
+ begin
+  perform public.redeem_virtual_hunt_marker(token,45.6031142,-122.7604865,10,'starter');raise exception 'Replaced marker accepted';
+ exception when others then assert sqlerrm='Marker is invalid or expired';end;
+ token:=(marker->>'token')::uuid;
+ -- The map record can change after a marker is issued. Recheck the curated park.
+ update public.skate_spots set latitude=45.7 where id=(select spot_id from private.virtual_spot_hunts where id=h);
+ assert jsonb_array_length(public.list_virtual_spot_hunts())=0, 'Moved park still listed';
+ begin
+  perform public.redeem_virtual_hunt_marker(token,45.6031142,-122.7604865,10,'starter');raise exception 'Moved park accepted';
+ exception when others then assert sqlerrm='This public skatepark hunt is not available';end;
+ update public.skate_spots set latitude=45.6031142,name='Different Park' where id=(select spot_id from private.virtual_spot_hunts where id=h);
+ assert jsonb_array_length(public.list_virtual_spot_hunts())=0, 'Renamed park still listed';
+ update public.skate_spots set name='Pier Park Skate Park' where id=(select spot_id from private.virtual_spot_hunts where id=h);
  perform set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000002',true);
  begin
   perform public.redeem_virtual_hunt_marker(token,45.6031142,-122.7604865,10,'starter');raise exception 'Other user redeemed token';

@@ -55,3 +55,16 @@ it('only shows a cleared mission after the persisted server claim and readback',
   expect(missionProgressionService.claim).toHaveBeenCalledWith('mission-1');
   await waitFor(() => expect(view.getByText('Extra Push')).toBeTruthy());
 });
+
+it('withholds the XP notice when the refreshed mission is still unclaimed', async () => {
+  (missionProgressionService.getBoard as jest.Mock).mockResolvedValue(board);
+  (missionProgressionService.claim as jest.Mock).mockResolvedValue({
+    success: true,
+    xp_awarded: 35,
+  });
+  const view = await render(<MissionProgressionPanel refreshKey={0} />);
+  await fireEvent.press(await view.findByText('CLAIM XP'));
+  await waitFor(() => expect(view.getByText('CLAIM XP')).toBeTruthy());
+  expect(view.queryByText('Mission cleared. +35 XP earned.')).toBeNull();
+  expect(view.getByText('Claim sent. Refresh to confirm your XP.')).toBeTruthy();
+});

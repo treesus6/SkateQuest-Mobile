@@ -6,7 +6,7 @@ grant usage on schema auth to authenticated,anon;
 create table public.profiles(id uuid primary key, skill_level text, xp int default 0, level int default 1,updated_at timestamptz default now());
 create function public.calculate_level(int) returns int language sql immutable as $$ select 1 $$;
 create table public.xp_reward_ledger(id uuid primary key default gen_random_uuid(), user_id uuid not null, reward_key text not null, source text not null, xp_amount int not null, created_at timestamptz default now(), applied_at timestamptz, unique(user_id,reward_key));
-create table public.skate_activity_sessions(id uuid primary key default gen_random_uuid(),user_id uuid not null,spot_id uuid,started_at timestamptz not null,ended_at timestamptz,active_seconds int,status text not null);
+create table public.skate_activity_sessions(id uuid primary key default gen_random_uuid(),user_id uuid not null,spot_id uuid,started_at timestamptz not null,ended_at timestamptz,active_seconds int,status text not null,trick_count int default 0);
 create table public.challenges(id uuid primary key default gen_random_uuid(), trick text);
 create table public.challenge_completions(id uuid primary key default gen_random_uuid(),user_id uuid not null,challenge_id uuid not null,completed boolean,verified boolean,completed_at timestamptz);
 create table public.challenge_submissions(id uuid primary key default gen_random_uuid(),user_id uuid not null,challenge_id uuid not null,video_url text not null,status text,submitted_at timestamptz);
