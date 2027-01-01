@@ -43,6 +43,12 @@ async function getClip(page){
  await page.getByText('SkateTV reports',{exact:true}).click();
  await page.getByText('Synthetic moderator UI proof',{exact:true}).waitFor();
  await page.getByText('Report status: reviewed',{exact:true}).waitFor();
+ // Dismiss the real PWA install guide if present; no forced clicks or storage overrides.
+ const guide=page.getByRole('alert',{name:'Install SkateQuest'});
+ if(await guide.isVisible()){
+  await guide.getByRole('button',{name:'Got it'}).click();
+  await guide.waitFor({state:'hidden'});
+ }
  await page.getByText('Check clip visibility',{exact:true}).click();
 }
 try{
