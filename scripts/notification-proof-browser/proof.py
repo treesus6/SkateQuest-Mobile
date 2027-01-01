@@ -94,6 +94,7 @@ def assert_b(page):
     expect(page.get_by_text("1 new", exact=True)).to_be_visible()
     expect(page.get_by_text("QA A private false", exact=True)).to_have_count(0)
     expect(page.get_by_text("QA A private null", exact=True)).to_have_count(0)
+    expect(page.get_by_text("QA A late arrival", exact=True)).to_have_count(0)
 
 try:
     readback("seed")
@@ -107,10 +108,31 @@ try:
         expect(page.get_by_text("QA B private false", exact=True)).to_have_count(0)
         expect(page.get_by_text("2 new", exact=True)).to_be_visible()
         snapshot(page, "a-unread")
+        # Let a genuine authenticated bulk UPDATE commit, then insert another
+        # synthetic notification before releasing the actual response to the app.
+        overlap_seen = []
+        def after_patch(route):
+            if (route.request.method == "PATCH" and
+                STATE["skater"]["id"] in route.request.url and not overlap_seen):
+                response = route.fetch()
+                assert response.status in (200, 204)
+                overlap_seen.append(True)
+                readback("insert-late")
+                route.fulfill(response=response)
+            else:
+                route.fallback()
+        page.route("**/rest/v1/notifications?*", after_patch)
         page.get_by_text("Mark all read", exact=True).click()
-        expect(page.get_by_text("2 new", exact=True)).to_have_count(0)
+        expect(page.get_by_text("QA A late arrival", exact=True)).to_be_visible(timeout=45000)
+        expect(page.get_by_text("1 new", exact=True)).to_be_visible(timeout=45000)
+        assert overlap_seen, "No actual authenticated owner UPDATE was intercepted"
+        readback("overlap")
+        snapshot(page, "a-post-update-arrival")
+        page.unroute("**/rest/v1/notifications?*", after_patch)
+        page.get_by_text("Mark all read", exact=True).click()
+        expect(page.get_by_text("1 new", exact=True)).to_have_count(0)
         expect(page.get_by_text("Read", exact=True)).to_have_count(0)
-        readback("marked")
+        readback("marked-overlap")
         snapshot(page, "a-read")
 
         # Hold an actual authenticated A REST response; all other requests continue.
@@ -122,7 +144,7 @@ try:
                 response = route.fetch()
                 assert response.status == 200
                 rows = response.json()
-                assert {row["title"] for row in rows} == {"QA A private false","QA A private null"}
+                assert {row["title"] for row in rows} == {"QA A late arrival","QA A private false","QA A private null"}
                 held.append((route,response))
             else:
                 route.fallback()
@@ -174,10 +196,10 @@ try:
             assert_b(page)
             page.wait_for_timeout(200)
         snapshot(page, "b-after-old-response")
-        readback("switched")
-        (EVIDENCE / "assertions.txt").write_text("A read state persisted; B unchanged; real sign-out cancel and confirm; same document; captured A response released after B inbox rendered; B remained visible, A absent.")
+        readback("switched-overlap")
+        (EVIDENCE / "assertions.txt").write_text("Late arrival after actual owner UPDATE remained unread until second mark-all; A read state persisted; B unchanged; real sign-out cancel and confirm; same document; captured A response released after B inbox rendered; B remained visible, A absent.")
         context.close()
         browser.close()
-    print("PASS actual browser notification read-state and same-document cross-account switch with real held A REST response")
+    print("PASS actual post-update unread arrival, browser notification read-state and same-document cross-account switch with real held A REST response")
 finally:
     server.shutdown()

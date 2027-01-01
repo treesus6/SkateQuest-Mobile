@@ -17,9 +17,15 @@ if(process.argv[2] === 'seed'){
     {user_id:state.skater.id,type:'system',title:labels[1],body:'Synthetic owner A only',read:null},
     {user_id:state.peer.id,type:'system',title:labels[2],body:'Synthetic owner B only',read:false},
   ]));
+ }else if(process.argv[2] === 'insert-late'){
+  // Called only after the actual owner PATCH has committed, before the app receives its response.
+  const admin = createClient(api.origin,process.env.SERVICE_ROLE_KEY,options);
+  must(await admin.from('notifications').insert({
+    user_id:state.skater.id,type:'system',title:'QA A late arrival',body:'Synthetic after mark-all update',read:false,
+  }));
 }else{
   const stage = process.argv[2];
-  assert(['marked','switched'].includes(stage));
+  assert(['marked','switched','overlap','marked-overlap','switched-overlap'].includes(stage));
   const read = async account => {
     const client=createClient(api.origin,process.env.ANON_KEY,options);
     const {user}=must(await client.auth.signInWithPassword({email:account.email,password:account.password}));
@@ -29,7 +35,11 @@ if(process.argv[2] === 'seed'){
     return rows;
   };
   const a=await read(state.skater), b=await read(state.peer);
-  assert.deepEqual(a,[{title:labels[0],read:true},{title:labels[1],read:true}]);
+  const expected = [{title:labels[0],read:true},{title:labels[1],read:true}];
+  if (['overlap','marked-overlap','switched-overlap'].includes(stage)) {
+    expected.unshift({title:'QA A late arrival',read:stage !== 'overlap'});
+  }
+  assert.deepEqual(a,expected);
   assert.deepEqual(b,[{title:labels[2],read:false}]);
   await writeFile(join(process.env.EVIDENCE_DIR,stage+'.json'),JSON.stringify({stage,a,b},null,2));
   console.log('PASS fresh authenticated readback '+stage+'; own rows read, peer unchanged, no cross-account rows.');
