@@ -4,7 +4,17 @@ import { Platform } from 'react-native';
 
 export type UploadBucket = 'quest-proofs' | 'skatetv-clips' | 'user-avatars' | 'spot-photos';
 
-type PickedVideoMetadata = { mimeType?: string | null; fileName?: string | null };
+type PickedVideoMetadata = { mimeType?: string | null; fileName?: string | null; fileSize?: number };
+
+// The hosted Free plan has a 50 MB global ceiling even when the bucket
+// advertises 500 MiB. Use a conservative decimal byte limit on both clients.
+// Check before loading native bytes and again on the actual payload.
+const MAX_SKATETV_CLIP_BYTES = 50_000_000;
+function checkClipSize(size?: number) {
+  if (size === undefined) return;
+  if (size > MAX_SKATETV_CLIP_BYTES) throw new Error('Choose a clip no larger than 50 MB. Trim or compress the video and try again.');
+  if (!Number.isSafeInteger(size) || size <= 0) throw new Error('The clip is empty or unreadable. Please select it again.');
+}
 
 const skateTVVideoTypes: Record<string, { ext: string; mime: string }> = {
   'video/mp4': { ext: 'mp4', mime: 'video/mp4' },
@@ -37,6 +47,7 @@ export async function uploadMedia(
   metadata?: PickedVideoMetadata
 ): Promise<{ url: string | null; error: string | null; path?: string }> {
   try {
+    if (bucket === 'skatetv-clips') checkClipSize(metadata?.fileSize);
     const webResponse = Platform.OS === 'web' ? await fetch(uri) : null;
     if (webResponse && !webResponse.ok) throw new Error('The selected proof could not be read.');
     const webBlob = webResponse ? await webResponse.blob() : null;
@@ -60,7 +71,10 @@ export async function uploadMedia(
 
     // SDK 57: legacy readAsStringAsync throws at runtime; the new File API
     // returns the picked file's bytes directly (no base64 round-trip).
-    const byteArray = webBlob ? null : await new File(uri).bytes();
+    const file = webBlob ? null : new File(uri);
+    if (videoFormat && file?.size) checkClipSize(file.size);
+    const byteArray = file ? await file.bytes() : null;
+    if (videoFormat) checkClipSize(webBlob?.size ?? byteArray?.byteLength);
 
     const { data: _data, error } = await supabase.storage
       .from(bucket)
@@ -106,10 +120,21 @@ export async function postSkateTVClip(
       ...details, user_id: userId, video_url: upload.url, thumbnail_url: null,
       likes: 0, views: 0, featured: false,
     });
-    if (!error) return { error: null };
+    if (!error) {
+      const { data: saved, error: readError } = await supabase
+        .from('skatetv_clips')
+        .select('id,user_id,video_url')
+        .match({ user_id: userId, video_url: upload.url })
+        .maybeSingle();
+      if (readError || !saved?.id || saved.user_id !== userId || saved.video_url !== upload.url) {
+        return { error: uncertain };
+      }
+      return { error: null };
+    }
     if (upload.path && /^(22[A-Z0-9]{3}|23[A-Z0-9]{3}|42501)$/.test(error.code || '')) {
-      const { error: cleanupError } = await supabase.storage.from('skatetv-clips').remove([upload.path]);
-      return { error: cleanupError ? 'Post rejected; uploaded video could not be cleaned up. Please contact support.' : 'Post rejected. Your uploaded video was removed; please try again.' };
+      const { data: removed, error: cleanupError } = await supabase.storage.from('skatetv-clips').remove([upload.path]);
+      const verified = !cleanupError && removed?.some(item => item.name === upload.path);
+      return { error: !verified ? 'Post rejected; uploaded video could not be cleaned up. Please contact support.' : 'Post rejected. Your uploaded video was removed; please try again.' };
     }
     return { error: uncertain };
   } catch {

@@ -1,5 +1,5 @@
 // Real static Expo web app against an isolated Supabase, no live accounts.
-import assert from 'node:assert/strict';import {createRequire} from 'node:module';import {readFile,stat,mkdir,writeFile} from 'node:fs/promises';import {createServer} from 'node:http';import {join,resolve,extname} from 'node:path';import {randomUUID} from 'node:crypto';
+import assert from 'node:assert/strict';import {createRequire} from 'node:module';import {readFile,stat,mkdir,writeFile,truncate} from 'node:fs/promises';import {createServer} from 'node:http';import {join,resolve,extname} from 'node:path';import {randomUUID} from 'node:crypto';
 const require=createRequire('/tmp/sq-playwright/package.json');const {chromium,webkit,devices}=require('playwright');
 const root=resolve(process.env.CHECKOUT,'dist');const mime={'.html':'text/html','.js':'application/javascript','.css':'text/css','.json':'application/json','.png':'image/png','.jpg':'image/jpeg','.svg':'image/svg+xml','.woff2':'font/woff2','.ttf':'font/ttf'};
 const server=createServer(async(req,res)=>{try{const raw=new URL(req.url,'http://127.0.0.1').pathname;let p=resolve(root,'.'+decodeURIComponent(raw));assert(p===root||p.startsWith(root+'/'));if(raw==='/')p=join(root,'index.html');else if(!extname(p)){try{const s=await stat(p);if(s.isDirectory())p=join(p,'index.html');}catch{p+='.html';}}const data=await readFile(p);res.writeHead(200,{'Content-Type':mime[extname(p)]??'application/octet-stream'});res.end(data);}catch{res.writeHead(404);res.end('Not found');}});await new Promise(ok=>server.listen(4173,'127.0.0.1',ok));
@@ -112,6 +112,11 @@ try {
  await playback(page,'QA WebKit QuickTime',second);
  mp4=await post(page,actors[1],'clip.mp4','QA WebKit H264 MP4','video/mp4');
  await inspectFormat(page,'QA WebKit H264 MP4',mp4,'WebKit H264 MP4',true);
+ const search=page.getByPlaceholder('Search loaded clips by creator, trick or spot');
+ await search.fill('QAChromium');await page.getByText('QA Chromium WebM',{exact:true}).waitFor();assert.equal(await page.getByText('QA WebKit H264 MP4',{exact:true}).count(),0);
+ await search.fill('nonexistent synthetic query');await page.getByText('No matches in the loaded clips. Try a different search.',{exact:true}).waitFor();
+ await search.fill('');await page.getByText('QA WebKit H264 MP4',{exact:true}).waitFor();
+ console.log('PASS real mobile WebKit search by creator, negative and reset');
  });
  await open(chromium,{viewport:{width:900,height:800}},actors[0],async page=>{
  await inspectFormat(page,'QA WebKit QuickTime',second,'bundled Chromium QuickTime',false);
@@ -129,6 +134,17 @@ try {
  if(selected){await page.getByPlaceholder('What happened in this clip?').fill('QA invalid image');await page.getByText('UPLOAD REAL CLIP',{exact:true}).click();await page.getByText(/Choose an MP4, MOV or WebM video/).waitFor();}
  const objects=must('owner Storage unchanged',await actors[0].client.storage.from('skatetv-clips').list('clips/'+actors[0].id));assert.equal(objects.length,1);assert.equal(must('invalid clip absent',await actors[0].client.from('skatetv_clips').select('id').eq('title','QA invalid image')).length,0);
  console.log('PASS invalid image not uploaded or posted',selected?'app rejected':'picker refused');
+ });
+ // A real picker payload above the conservative hosted ceiling must never
+ // reach the disposable Storage or create a clip row.
+ const oversized=join(process.env.FIXTURE_DIR,'oversize.mp4');await writeFile(oversized,await readFile(join(process.env.FIXTURE_DIR,'clip.mp4')));await truncate(oversized,50000001);
+ await open(chromium,{viewport:{width:900,height:800}},actors[0],async page=>{
+  let attempts=0;page.on('request',r=>{if(r.method()==='POST'&&new URL(r.url()).pathname.startsWith('/storage/v1/object/skatetv-clips/'))attempts++;});
+  await pick(page,'oversize.mp4','QA oversize reject');await page.getByText('UPLOAD REAL CLIP',{exact:true}).click();
+  await page.getByText(/Choose a clip no larger than 50 MB/).waitFor();
+  assert.equal(attempts,0);assert.equal(must('oversized clip row absent',await actors[0].client.from('skatetv_clips').select('id').eq('title','QA oversize reject')).length,0);
+  assert.equal(must('oversized clip storage unchanged',await actors[0].client.storage.from('skatetv-clips').list('clips/'+actors[0].id)).length,1);
+  console.log('PASS browser actual oversized 50,000,001-byte selected file rejected before Storage or clip insert');
  });
  const attacker=actors[1].client;const foreign=await attacker.storage.from('skatetv-clips').upload('clips/'+actors[0].id+'/foreign.webm',await readFile(join(process.env.FIXTURE_DIR,'clip.webm')),{contentType:'video/webm'});assert(foreign.error,'Foreign owner path accepted');
  const res=await attacker.from('skatetv_clips').insert({user_id:actors[0].id,title:'Forged',video_url:first.video_url,likes:0,views:0,featured:false});assert(res.error,'Foreign clip row accepted');
