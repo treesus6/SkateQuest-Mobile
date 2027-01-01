@@ -43,6 +43,7 @@ const GameDetailScreen = memo(({ route }: any) => {
   const {
     data: game,
     loading: gameLoading,
+    error: gameError,
     refetch: refetchGame,
   } = useSupabaseQuery<SkateGame>(
     () => skateGameService.getById(gameId),
@@ -53,6 +54,7 @@ const GameDetailScreen = memo(({ route }: any) => {
   const {
     data: turns,
     loading: turnsLoading,
+    error: turnsError,
     refetch: refetchTurns,
   } = useSupabaseQuery<SkateGameTurn[]>(
     () => skateGameService.getTurns(gameId),
@@ -85,7 +87,7 @@ const GameDetailScreen = memo(({ route }: any) => {
   };
 
   const submitResult = async (landed: boolean, mediaId?: string) => {
-    if (!user || !game) return;
+    if (!user || !game || !turns || phase === 'complete') return;
 
     const trickName = isMatchPhase ? currentTrick : setTrickName.trim();
     if (!trickName) {
@@ -94,12 +96,21 @@ const GameDetailScreen = memo(({ route }: any) => {
     }
 
     const previousPhase = phase;
-    const result = (await skateGameService.submitTurn({
-      gameId,
-      trickName,
-      landed,
-      mediaId: mediaId ?? null,
-    })) as any;
+    let result;
+    try {
+      result = await skateGameService.submitTurn({
+        gameId,
+        trickName,
+        landed,
+        mediaId: mediaId ?? null,
+        expectedTurn: (turns[turns.length - 1]?.turn_number ?? 0) + 1,
+        expectedPhase: phase,
+      });
+    } catch {
+      await refetchAll();
+      Alert.alert('Turn unconfirmed', 'Check the turn history before submitting again.');
+      return;
+    }
 
     if (previousPhase === 'set') setSetTrickName('');
 
@@ -180,6 +191,17 @@ const GameDetailScreen = memo(({ route }: any) => {
         <LoadingSkeleton height={150} className="mb-4" />
         <LoadingSkeleton height={180} className="mb-4" />
         <LoadingSkeleton height={120} className="mb-4" />
+      </View>
+    );
+  }
+
+  if (gameError || turnsError || !turns) {
+    return (
+      <View style={s.notFound}>
+        <Text style={s.notFoundTitle}>COULD NOT LOAD GAME</Text>
+        <TouchableOpacity onPress={refetchAll} style={s.landedButton}>
+          <Text>Retry</Text>
+        </TouchableOpacity>
       </View>
     );
   }
