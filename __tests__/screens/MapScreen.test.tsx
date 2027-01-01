@@ -279,3 +279,22 @@ it('replays an offline deletion after restart and reconnect', async () => {
   await render(<MapScreen />);
   await waitFor(() => expect(savedSpotsService.unsaveSpot).toHaveBeenCalledWith('skater-a', 'spot-1'));
 });
+
+it('releases the GPS timeout immediately when the position resolves', async () => {
+  const start = jest.spyOn(global, 'setTimeout');
+  const cancel = jest.spyOn(global, 'clearTimeout');
+  try {
+    const view = await render(<MapScreen />);
+    await waitFor(() => expect(getNearby).toHaveBeenCalled());
+    const deadlines = start.mock.calls.flatMap((call, i) =>
+      call[1] === 6000 ? [start.mock.results[i].value] : []
+    );
+    expect(deadlines.length).toBeGreaterThan(0);
+    const pending = deadlines.filter(timer => !cancel.mock.calls.some(([id]) => id === timer));
+    expect(pending.length).toBe(0);
+    await view.unmount();
+  } finally {
+    start.mockRestore();
+    cancel.mockRestore();
+  }
+});

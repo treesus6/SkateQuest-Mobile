@@ -187,10 +187,13 @@ export default function MapScreen() {
       const currentPromise = Location.getCurrentPositionAsync({
         accuracy: Location.Accuracy.Balanced,
       });
+      let deadline: ReturnType<typeof setTimeout> | undefined;
       const timeoutPromise = new Promise<never>((_, reject) => {
-        setTimeout(() => reject(new Error('Location request timed out')), LOCATION_TIMEOUT_MS);
+        deadline = setTimeout(() => reject(new Error('Location request timed out')), LOCATION_TIMEOUT_MS);
       });
-      const location = await Promise.race([currentPromise, timeoutPromise]);
+      const location = await Promise.race([currentPromise, timeoutPromise]).finally(() => {
+        if (deadline !== undefined) clearTimeout(deadline);
+      });
       if (!applyLocation(location)) {
         throw new Error('Location provider returned invalid GPS coordinates');
       }
