@@ -6,11 +6,13 @@ export type UploadBucket = 'quest-proofs' | 'skatetv-clips' | 'user-avatars' | '
 
 type PickedVideoMetadata = { mimeType?: string | null; fileName?: string | null; fileSize?: number };
 
-// Matches the skatetv-clips bucket. Check before loading native bytes and
-// check the payload again because picker metadata can be missing or stale.
+// The hosted Free plan has a 50 MB global ceiling even when the bucket
+// advertises 500 MiB. Use a conservative decimal byte limit on both clients.
+// Check before loading native bytes and again on the actual payload.
+const MAX_SKATETV_CLIP_BYTES = 50_000_000;
 function checkClipSize(size?: number) {
   if (size === undefined) return;
-  if (size > 524288000) throw new Error('Choose a clip no larger than 500 MiB.');
+  if (size > MAX_SKATETV_CLIP_BYTES) throw new Error('Choose a clip no larger than 50 MB. Trim or compress the video and try again.');
   if (!Number.isSafeInteger(size) || size <= 0) throw new Error('The clip is empty or unreadable. Please select it again.');
 }
 

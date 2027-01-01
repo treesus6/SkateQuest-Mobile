@@ -81,10 +81,25 @@ describe('SkateTV upload contract', () => {
 
   const details = { title: 'Test', trick_name: null, park_name: null };
   it('rejects oversized picker files before reading bytes', async () => {
-    const asset = { fileName: 'large.mp4', fileSize: 524288001 };
+    const asset = { fileName: 'large.mp4', fileSize: 50000001 };
     const result = await uploadSkateTVClip('file:///large.mp4', 'owner', asset);
-    expect(result.error).toContain('500 MiB');
+    expect(result.error).toContain('50 MB');
     expect(mockBytes).not.toHaveBeenCalled();
+    expect(mockUpload).not.toHaveBeenCalled();
+  });
+
+  it('accepts a picker at the application size limit', async () => {
+    const result = await uploadSkateTVClip('file:///clip.mp4', 'owner', { fileSize: 50000000 });
+    expect(result.error).toBeNull();
+    expect(mockUpload).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects oversized browser picker metadata before fetching the Blob', async () => {
+    Object.defineProperty(Platform, 'OS', { value: 'web', configurable: true });
+    global.fetch = jest.fn() as typeof fetch;
+    const result = await uploadSkateTVClip('blob:https://example.test/opaque', 'owner', { fileSize: 50000001 });
+    expect(result.error).toContain('50 MB');
+    expect(global.fetch).not.toHaveBeenCalled();
     expect(mockUpload).not.toHaveBeenCalled();
   });
 
@@ -96,9 +111,9 @@ describe('SkateTV upload contract', () => {
 
   it('checks browser Blob size even without picker metadata', async () => {
     Object.defineProperty(Platform, 'OS', { value: 'web', configurable: true });
-    const blob = { type: 'video/mp4', size: 524288001 };
+    const blob = { type: 'video/mp4', size: 50000001 };
     global.fetch = jest.fn().mockResolvedValue({ ok: true, blob: async () => blob }) as typeof fetch;
-    expect((await uploadSkateTVClip('blob:https://example.test/opaque', 'owner')).error).toContain('500 MiB');
+    expect((await uploadSkateTVClip('blob:https://example.test/opaque', 'owner')).error).toContain('50 MB');
     expect(mockUpload).not.toHaveBeenCalled();
   });
 
