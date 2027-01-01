@@ -200,18 +200,28 @@ def focus_snapshot():
     return (focus,resumed)
 
 def recover_system_launcher(raw):
+    # Only the exact system-owned Quickstep/Pixel Launcher ANR may be dismissed.
+    # Keep the real hierarchy and require fresh foreground afterward.
     nodes=list(ET.fromstring(raw).iter('node'))
-    known_launcher_alert=any(n.get('package')=='android' and n.get('resource-id')=='android:id/alertTitle' and (n.get('text') or '').casefold() in ("quickstep isn't responding","quickstep isn’t responding") for n in nodes)
-    if not known_launcher_alert:
+    titles=[n for n in nodes if n.get('package')=='android'
+            and n.get('resource-id')=='android:id/alertTitle']
+    known=("quickstep isn't responding","quickstep isn’t responding",
+           "pixel launcher isn't responding","pixel launcher isn’t responding")
+    if len(titles)!=1 or (titles[0].get('text') or '').casefold() not in known:
         return False
-    for n in nodes:
-        if n.get('package')=='android' and n.get('resource-id')=='android:id/aerr_close':
-            bounds=list(map(int,re.findall(r'\d+',n.get('bounds',''))))
-            if len(bounds)==4 and bounds[0]<bounds[2] and bounds[1]<bounds[3]:
-                print('QA infrastructure recovery: closing exact Android Quickstep launcher ANR',flush=True)
-                adb('shell','input','tap',str((bounds[0]+bounds[2])//2),str((bounds[1]+bounds[3])//2))
-                return True
-    return False
+    buttons=[n for n in nodes if n.get('package')=='android'
+             and n.get('resource-id')=='android:id/aerr_close'
+             and n.get('text')=='Close app'
+             and n.get('clickable')=='true' and n.get('enabled')=='true']
+    if len(buttons)!=1:
+        return False
+    bounds=list(map(int,re.findall(r'\d+',buttons[0].get('bounds',''))))
+    if len(bounds)!=4 or bounds[0]>=bounds[2] or bounds[1]>=bounds[3]:
+        return False
+    evidence_xml('system-launcher-anr-before-recovery.xml',raw)
+    print('QA infrastructure recovery: closing exact Android launcher ANR: '+titles[0].get('text'),flush=True)
+    adb('shell','input','tap',str((bounds[0]+bounds[2])//2),str((bounds[1]+bounds[3])//2))
+    return True
 
 def dismiss_location_off_warning(raw,focus,resumed):
     # Google APIs AVD may place its own location-off warning over SkateQuest.
@@ -273,7 +283,7 @@ def launch_foreground(route):
             continue
         app_pid=subprocess.run(['adb','shell','pidof',PACKAGE],check=False,timeout=15,capture_output=True,text=True).stdout.strip()
         app_ui=any(n.get('package')==PACKAGE for n in nodes)
-        if app_pid and app_ui and any(PACKAGE+'/' in line for line in focus+resumed) and not any('Application Error' in line for line in focus):
+        if app_pid and app_ui and any(PACKAGE+'/' in line for line in (focus if focus else resumed)) and not any('Application Error' in line for line in focus):
             print('QA app foreground established: '+(route or 'launcher'),flush=True)
             return
         time.sleep(2)

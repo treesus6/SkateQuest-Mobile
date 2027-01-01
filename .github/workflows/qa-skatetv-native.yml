@@ -30,6 +30,8 @@ jobs:
           npm ci
           npm install --global eas-cli
           command -v psql && command -v ffmpeg || { sudo apt-get update -qq; sudo apt-get install -y postgresql-client ffmpeg; }
+      - name: Verify launcher recovery contract offline
+        run: python3 scripts/skatetv-native-qa/test_launcher_recovery.py
       - name: Prepare local throwaway backend
         run: bash scripts/skatetv-native-qa/prepare-local.sh init
       - name: Build signed QA APK locally only, using frozen existing signer
