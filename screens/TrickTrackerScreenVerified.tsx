@@ -28,6 +28,7 @@ import { useSupabaseQuery } from '../hooks/useSupabaseQuery';
 import { userTricksService } from '../lib/userTricksService';
 import type { LandedXpClaim } from '../lib/userTricksService';
 import { feedService } from '../lib/feedService';
+import TrickSkillTree from '../components/TrickSkillTree';
 
 const INK = '#07080B';
 const PAPER = '#F6F0E5';
@@ -146,7 +147,7 @@ export default function TrickTrackerScreenVerified() {
   const [name, setName] = useState('');
   const [newStatus, setNewStatus] = useState<'trying' | 'landed' | 'consistent'>('trying');
 
-  const { data: tricks, refetch } = useSupabaseQuery<any[]>(
+  const { data: tricks, loading: tricksLoading, error: tricksError, refetch } = useSupabaseQuery<any[]>(
     () => userTricksService.getAll(user?.id || ''),
     [user?.id],
     { cacheKey: `tricks-${user?.id}`, enabled: !!user }
@@ -380,6 +381,13 @@ export default function TrickTrackerScreenVerified() {
                 </Text>
               </View>
             </View>
+
+            <TrickSkillTree
+              progress={allTricks}
+              userId={user?.id}
+              progressUnavailable={!!user?.id && !tricks && (!!tricksLoading || !!tricksError)}
+              onTutorial={trick => navigation.navigate('TrickTutorials', { initialSearch: trick })}
+            />
 
             {allTricks.length > 0 ? (
               <View style={s.sectionHeader}>

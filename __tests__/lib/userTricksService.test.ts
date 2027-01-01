@@ -274,3 +274,29 @@ describe('userTricksService.awardLandedXp', () => {
     });
   });
 });
+
+describe('landed trick XP confirmation', () => {
+  for (const data of [
+    null,
+    true,
+    [],
+    {},
+    { awarded: 'true', xp_amount: 25 },
+    { awarded: true },
+    { awarded: true, xp_amount: '25' },
+    { awarded: true, xp_amount: 0 },
+    { awarded: true, xp_amount: 25, reason: 'already_claimed' },
+    { awarded: false, reason: 'already_claimed', xp_amount: 25 },
+  ]) {
+    it(`does not announce XP for ${JSON.stringify(data)}`, async () => {
+      mockRpc.mockResolvedValueOnce({ data, error: null });
+      const claim = await userTricksService.awardLandedXp('trick-1');
+      expect(claim).toEqual({
+        ok: false,
+        awarded: false,
+        alreadyClaimed: false,
+        error: expect.any(Error),
+      });
+    });
+  }
+});
