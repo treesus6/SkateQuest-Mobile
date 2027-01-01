@@ -98,7 +98,7 @@ export default function SkateTVVerifiedScreen() {
       setLoadError(null);
       let query = supabase
         .from('skatetv_clips')
-        .select('id,user_id,video_url,thumbnail_url,title,trick_name,park_name,likes,views,featured,created_at,profiles(username)')
+        .select('id,user_id,video_url,thumbnail_url,title,trick_name,park_name,likes,views,featured,created_at,profiles!skatetv_clips_user_id_fkey(username)')
         .order('created_at', { ascending: false })
         .limit(40);
 
