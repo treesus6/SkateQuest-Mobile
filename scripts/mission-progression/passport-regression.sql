@@ -35,3 +35,27 @@ begin
  assert (after_activity->>'crew_territory_spots')::int=(before_activity->>'crew_territory_spots')::int+1,'Future territory counted';
 end $$;
 rollback;
+
+-- Current UTC week counts only completed, owned sessions. Location is optional.
+begin;
+do $$
+declare
+ u uuid:='00000000-0000-0000-0000-000000000001';
+ y int:=extract(year from now() at time zone 'UTC');
+ r jsonb;
+begin
+ perform set_config('request.jwt.claim.sub',u::text,true);
+ delete from public.skate_activity_sessions where user_id=u;
+ insert into public.skate_activity_sessions(user_id,started_at,ended_at,active_seconds,status,trick_count)
+ values (u,now()-interval '2 hours',now(),125,'completed',3),
+        (u,now()-interval '1 hour',null,600,'active',1),
+        (u,now(),now()+interval '1 hour',3600,'completed',2),
+        (u,now()-interval '9 days',now()-interval '8 days',300,'completed',1);
+ r:=public.get_skate_passport_recap(y);
+ assert r->'week' is not null and (r#>>'{week,sessions}')::int=1, 'Weekly session count';
+ assert (r#>>'{week,active_minutes}')::int=2,'Use server active seconds, not wall time';
+ assert (r#>>'{week,trick_logs}')::int=3;
+ assert (r#>>'{week,mapped_spots}')::int=0;
+ assert public.get_skate_passport_recap(y-1)->'week'='null'::jsonb;
+end $$;
+rollback;

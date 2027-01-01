@@ -41,3 +41,10 @@ it('surfaces RPC errors even when a response includes data', async () => {
   rpc.mockResolvedValue({ data, error: { message: 'Authentication required' } });
   await expect(getPassportRecap(2026)).rejects.toThrow('Authentication required');
 });
+it('accepts optional weekly stats but rejects malformed totals', async () => {
+  const week = { sessions: 1, active_minutes: 2, mapped_spots: 0, trick_logs: 3 };
+  rpc.mockResolvedValue({ data: { ...data, week }, error: null });
+  await expect(getPassportRecap(2026)).resolves.toMatchObject({ week });
+  rpc.mockResolvedValue({ data: { ...data, week: { ...week, active_minutes: -1 } }, error: null });
+  await expect(getPassportRecap(2026)).rejects.toThrow('Invalid skate recap');
+});

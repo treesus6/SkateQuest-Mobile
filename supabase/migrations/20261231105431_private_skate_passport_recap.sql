@@ -24,6 +24,19 @@ begin
   coalesce((select floor(sum(s.active_seconds)::numeric/60) from own_sessions s where extract(month from s.ended_at at time zone 'UTC')=m.n),0)::int active_minutes from generate_series(1,12) m(n)),
  discoveries as (select d.* from private.hunt_discoveries d where d.user_id=u and d.discovered_at>=start_at and d.discovered_at<end_at and d.discovered_at<=now())
  select jsonb_build_object('year',p_year,'sessions',(select count(*) from own_sessions),'active_minutes',(select coalesce(floor(sum(active_seconds)::numeric/60),0) from own_sessions),
+ -- Anchor to Monday UTC even when a week spans two calendar years.
+ 'week',case when p_year=year_now then (
+   select jsonb_build_object(
+     'sessions',count(*),
+     'active_minutes',coalesce(floor(sum(s.active_seconds)::numeric/60),0),
+     'trick_logs',coalesce(sum(s.trick_count),0),
+     'mapped_spots',count(distinct s.spot_id)
+   )
+   from public.skate_activity_sessions s
+   where s.user_id=u and s.status='completed' and s.active_seconds>0
+     and s.ended_at>=date_trunc('week',now() at time zone 'UTC') at time zone 'UTC'
+     and s.ended_at<=now()
+ ) end,
  'mapped_spots',(select count(*) from spot_counts),'verified_proofs',(select count(*) from distinct_proof),'distinct_tricks',(select count(distinct k) from distinct_proof dp cross join lateral private.canonical_proof_tricks(dp.trick) k),
  'crew_battle_votes',(select count(distinct battle_id) from public.crew_battle_votes where user_id=u and created_at>=start_at and created_at<end_at and created_at<=now()),
  'crew_territory_spots',(select count(distinct spot_id) from public.crew_territory_claims where user_id=u and created_at>=start_at and created_at<end_at and created_at<=now()),
