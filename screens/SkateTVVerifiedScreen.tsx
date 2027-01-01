@@ -29,6 +29,7 @@ import {
   Upload,
   X,
 } from 'lucide-react-native';
+import { useNavigation } from '../lib/useNavigation';
 import { supabase } from '../lib/supabase';
 import { postSkateTVClip } from '../lib/uploadMedia';
 import { useAuthStore } from '../stores/useAuthStore';
@@ -85,6 +86,9 @@ export default function SkateTVVerifiedScreen() {
 
 function SkateTVFeed() {
   const { user } = useAuthStore();
+  const navigation = useNavigation();
+  const posting = useRef(false);
+  const [search, setSearch] = useState('');
   const [clips, setClips] = useState<Clip[]>([]);
   const [likedClipIds, setLikedClipIds] = useState<Set<string>>(new Set());
   const [activeTab, setActiveTab] = useState<TabKey>('recent');
@@ -157,6 +161,7 @@ function SkateTVFeed() {
     setSelectedClipId(null);
     setLoading(true);
     void loadClips();
+    return () => { loadVersion.current++; };
   }, [loadClips]);
 
   const changeBlock = useCallback(async (targetId: string, blocked: boolean) => {
@@ -285,6 +290,8 @@ function SkateTVFeed() {
       return;
     }
 
+    if (posting.current) return;
+    posting.current = true;
     setUploading(true);
     setUploadMessage(null);
     try {
@@ -297,15 +304,24 @@ function SkateTVFeed() {
 
       setUploadModal(false);
       resetUpload();
-      setActiveTab('recent');
-      await loadClips();
-      Alert.alert('Clip posted', 'Your real clip is live on SkateTV.');
+      setSearch('');
+      if (activeTab === 'recent') await loadClips();
+      else setActiveTab('recent');
+      Alert.alert('Clip saved', 'Your upload was confirmed. Visibility depends on moderation.');
     } catch (error: any) {
       setUploadMessage(error?.message || 'Upload failed. Please try again.');
     } finally {
+      posting.current = false;
       setUploading(false);
     }
   };
+
+  const visibleClips = useMemo(() => {
+    const term = search.trim().toLowerCase().replace(/^@/, '');
+    return term ? clips.filter(clip =>
+      [clip.title, clip.trick_name, clip.park_name, profileName(clip)]
+        .some(value => value?.toLowerCase().includes(term))) : clips;
+  }, [clips, search]);
 
   const totalLikes = useMemo(() => clips.reduce((sum, clip) => sum + Number(clip.likes || 0), 0), [clips]);
   const totalViews = useMemo(() => clips.reduce((sum, clip) => sum + Number(clip.views || 0), 0), [clips]);
@@ -368,6 +384,16 @@ function SkateTVFeed() {
 
       {user?.id && <BlockedSkatersPanel rows={blocks} busy={blocksBusy} onChange={changeBlock} />}
 
+      <TextInput
+        accessibilityLabel="Search loaded clips by creator, trick, spot or title"
+        placeholder="Search loaded clips by creator, trick or spot"
+        placeholderTextColor="#565656"
+        value={search}
+        onChangeText={setSearch}
+        style={s.input}
+        maxLength={100}
+        autoCorrect={false}
+      />
       {loadError ? (
         <View style={s.errorCard}>
           <Text style={s.errorTitle}>SKATETV DID NOT LOAD</Text>
@@ -388,7 +414,7 @@ function SkateTVFeed() {
         </View>
       ) : null}
     </>
-  ), [activeTab, clips.length, loadClips, loadError, totalLikes, totalViews, user?.id, blocks, blocksBusy, changeBlock]);
+  ), [search, activeTab, clips.length, loadClips, loadError, totalLikes, totalViews, user?.id, blocks, blocksBusy, changeBlock]);
 
   return (
     <SafeAreaView style={s.container} edges={['top']}>
@@ -400,7 +426,7 @@ function SkateTVFeed() {
         </View>
       ) : (
         <FlatList
-          data={clips}
+          data={visibleClips}
           keyExtractor={item => item.id}
           ListHeaderComponent={header}
           contentContainerStyle={s.listContent}
@@ -468,7 +494,10 @@ function SkateTVFeed() {
                     <View style={s.avatar}><Text style={s.avatarText}>{profileName(item).slice(0, 1).toUpperCase()}</Text></View>
                     <View style={s.clipCopy}>
                       <Text style={s.clipTitle}>{item.title}</Text>
-                      <Text style={s.username}>@{profileName(item)}</Text>
+                      <TouchableOpacity accessibilityRole="button" accessibilityLabel={`View @${profileName(item)} profile`}
+                        onPress={() => navigation.navigate('Profile', { userId: item.user_id })}>
+                        <Text style={s.username}>@{profileName(item)}</Text>
+                      </TouchableOpacity>
                     </View>
                   </View>
 
@@ -504,7 +533,9 @@ function SkateTVFeed() {
             );
           }}
           ListEmptyComponent={
-            !loadError ? (
+            !loadError && search.trim() ? (
+              <Text style={s.emptyText}>No matches in the loaded clips. Try a different search.</Text>
+            ) : !loadError ? (
               <View style={s.empty}>
                 <View style={s.emptyStamp}><Camera color={INK} size={30} strokeWidth={2.8} /></View>
                 <Text style={s.emptyTitle}>{activeTab === 'featured' ? 'NO FEATURED CLIPS YET' : 'NO CLIPS YET'}</Text>
