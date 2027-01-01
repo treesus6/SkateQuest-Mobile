@@ -111,6 +111,49 @@ try{
  }
  const subjectRows=must('subject private report readback',await uploader.client.from('user_reports').select('id').in('context_id',[a,b]));
  assert.deepEqual(subjectRows,[]);
+ const own=randomUUID();
+ must('seed viewer clip',await service.from('skatetv_clips').insert({id:own,user_id:viewer.id,title:'Synthetic viewer clip'}));
+ const peerRead=async(actor,ids)=>must('authenticated reciprocal clip read',await actor.client.from('skatetv_clips').select('id').in('id',ids));
+ const ownBlocks=async()=>must('viewer persisted block read',await viewer.client.from('blocked_users').select('user_id,blocked_user_id').eq('user_id',viewer.id));
+ assert.equal((await peerRead(viewer,[a,b])).length,2);
+ assert.deepEqual(await peerRead(uploader,[own]),[{id:own}]);
+ async function dismissGuide(page){
+  const guide=page.getByRole('alert',{name:'Install SkateQuest'});
+  if(await guide.isVisible()){await guide.getByText('Not now',{exact:true}).click();await guide.waitFor({state:'hidden'});}
+ }
+ await open(chromium,{viewport:{width:900,height:850}},viewer,'ordinary-block-chromium',async page=>{
+  await page.getByText('Synthetic report target A',{exact:true}).waitFor();
+  await page.getByText('Synthetic report target B',{exact:true}).waitFor();
+  await dismissGuide(page);
+  await page.getByText('Block skater',{exact:true}).first().click();
+  assert.deepEqual(await ownBlocks(),[]);
+  await page.getByText('Confirm block',{exact:true}).click();
+  await page.getByText('Blocked skaters (1)',{exact:true}).waitFor();
+  await page.getByText('Synthetic report target A',{exact:true}).waitFor({state:'hidden'});
+  await page.getByText('Synthetic report target B',{exact:true}).waitFor({state:'hidden'});
+  await page.getByText('Synthetic viewer clip',{exact:true}).waitFor();
+  assert.deepEqual(await ownBlocks(),[{user_id:viewer.id,blocked_user_id:uploader.id}]);
+  assert.deepEqual(await peerRead(viewer,[a,b]),[]);
+  assert.deepEqual(await peerRead(uploader,[own]),[]);
+  assert.deepEqual(must('peer cannot list private blocks',await uploader.client.from('blocked_users').select('id').eq('user_id',viewer.id)),[]);
+ },'/skate-tv');
+ await open(webkit,devices['iPhone 13'],viewer,'ordinary-unblock-fresh-webkit',async page=>{
+  await page.getByText('Synthetic viewer clip',{exact:true}).waitFor();
+  await page.getByText('Blocked skaters (1)',{exact:true}).waitFor();
+  assert.equal(await page.getByText('Synthetic report target A',{exact:true}).count(),0);
+  await dismissGuide(page);
+  await page.getByText('Blocked skaters (1)',{exact:true}).click();
+  await page.getByText('Unblock skater',{exact:true}).click();
+  assert.equal((await ownBlocks()).length,1);
+  await page.getByText('Confirm unblock',{exact:true}).click();
+  await page.getByText('Blocked skaters (0)',{exact:true}).waitFor();
+  await page.getByText('Synthetic report target A',{exact:true}).waitFor();
+  await page.getByText('Synthetic report target B',{exact:true}).waitFor();
+  assert.deepEqual(await ownBlocks(),[]);
+  assert.equal((await peerRead(viewer,[a,b])).length,2);
+  assert.deepEqual(await peerRead(uploader,[own]),[{id:own}]);
+ },'/skate-tv');
+ console.log('PASS ordinary Chromium block and fresh mobile WebKit unblock, owner row readback and reciprocal REST visibility, subject block privacy, own clip retained');
  console.log('PASS ordinary login access denial, reviewed clip report, real Chromium hide and mobile WebKit fresh login restore, authenticated feed readback and uploader access; real mobile WebKit reports on two same-owner clips, exact distinct pending admin readback, subject privacy');
 
 }finally{server.close();}

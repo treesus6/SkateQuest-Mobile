@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -30,10 +30,12 @@ import {
   X,
 } from 'lucide-react-native';
 import { supabase } from '../lib/supabase';
-import { uploadSkateTVClip } from '../lib/uploadMedia';
+import { postSkateTVClip } from '../lib/uploadMedia';
 import { useAuthStore } from '../stores/useAuthStore';
 import { ResizeMode, Video } from '../components/VideoPlayer';
 import { SkateTVClipReport } from '../components/SkateTVClipReport';
+import { BlockSkaterButton, BlockedSkatersPanel } from '../components/SkateTVBlockControls';
+import { readSkateTVBlocks, setSkateTVBlock, type SkateTVBlock } from '../lib/skateTVBlocks';
 
 interface Clip {
   id: string;
@@ -78,6 +80,11 @@ function formatPosted(value: string) {
 
 export default function SkateTVVerifiedScreen() {
   const { user } = useAuthStore();
+  return <SkateTVFeed key={user?.id ?? 'signed-out'} />;
+}
+
+function SkateTVFeed() {
+  const { user } = useAuthStore();
   const [clips, setClips] = useState<Clip[]>([]);
   const [likedClipIds, setLikedClipIds] = useState<Set<string>>(new Set());
   const [activeTab, setActiveTab] = useState<TabKey>('recent');
@@ -85,16 +92,26 @@ export default function SkateTVVerifiedScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [blocks, setBlocks] = useState<SkateTVBlock[]>([]);
+  const [blocksBusy, setBlocksBusy] = useState(false);
+  const loadVersion = useRef(0);
+  const mutatingBlock = useRef(false);
 
   const [uploadModal, setUploadModal] = useState(false);
   const [uploading, setUploading] = useState(false);
-  const [uploadVideo, setUploadVideo] = useState<string | null>(null);
+  const [uploadAsset, setUploadAsset] = useState<ImagePicker.ImagePickerAsset | null>(null);
+  const uploadVideo = uploadAsset?.uri ?? null;
+  const [uploadMessage, setUploadMessage] = useState<string | null>(null);
   const [uploadTitle, setUploadTitle] = useState('');
   const [uploadTrick, setUploadTrick] = useState('');
   const [uploadPark, setUploadPark] = useState('');
 
   const loadClips = useCallback(async () => {
+    const version = ++loadVersion.current;
     try {
+      const ownBlocks = user?.id ? await readSkateTVBlocks(user.id) : [];
+      if (version !== loadVersion.current) return;
+      setBlocks(ownBlocks);
       setLoadError(null);
       let query = supabase
         .from('skatetv_clips')
@@ -106,7 +123,9 @@ export default function SkateTVVerifiedScreen() {
 
       const { data, error } = await query;
       if (error) throw error;
-      const rows = (data ?? []) as unknown as Clip[];
+      if (version !== loadVersion.current) return;
+      const blockedIds = new Set(ownBlocks.map(row => row.blocked_user_id));
+      const rows = ((data ?? []) as unknown as Clip[]).filter(row => !blockedIds.has(row.user_id));
       setClips(rows);
 
       if (user?.id && rows.length > 0) {
@@ -115,18 +134,22 @@ export default function SkateTVVerifiedScreen() {
           .select('clip_id')
           .eq('user_id', user.id)
           .in('clip_id', rows.map(row => row.id));
+        if (version !== loadVersion.current) return;
         if (likesError) throw likesError;
         setLikedClipIds(new Set((likes ?? []).map((item: any) => String(item.clip_id))));
       } else {
         setLikedClipIds(new Set());
       }
     } catch (error: any) {
+      if (version !== loadVersion.current) return;
       console.error('SkateTV load failed:', error);
       setClips([]);
       setLoadError(error?.message || 'SkateTV could not load right now.');
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (version === loadVersion.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, [activeTab, user?.id]);
 
@@ -135,6 +158,29 @@ export default function SkateTVVerifiedScreen() {
     setLoading(true);
     void loadClips();
   }, [loadClips]);
+
+  const changeBlock = useCallback(async (targetId: string, blocked: boolean) => {
+    if (!user?.id || mutatingBlock.current) throw new Error('Block action unavailable');
+    mutatingBlock.current = true;
+    setBlocksBusy(true);
+    try {
+      const rows = await setSkateTVBlock(user.id, targetId, blocked);
+      ++loadVersion.current;
+      setBlocks(rows);
+      setSelectedClipId(null);
+      if (blocked) setClips(current => current.filter(clip => clip.user_id !== targetId));
+      await loadClips();
+    } catch (error) {
+      ++loadVersion.current;
+      setSelectedClipId(null);
+      setClips([]);
+      await loadClips();
+      throw error;
+    } finally {
+      mutatingBlock.current = false;
+      setBlocksBusy(false);
+    }
+  }, [loadClips, user?.id]);
 
   const toggleLike = async (clip: Clip) => {
     if (!user?.id) {
@@ -187,28 +233,39 @@ export default function SkateTVVerifiedScreen() {
   };
 
   const pickVideo = async () => {
-    if (Platform.OS === 'ios') {
-      const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (status !== 'granted') {
-        Alert.alert('Permission required', 'Allow media access to choose a real video clip.');
-        return;
+    setUploadMessage(null);
+    try {
+      if (Platform.OS === 'ios') {
+        const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (status !== 'granted') {
+          setUploadMessage('Allow media access to choose a real video clip.');
+          return;
+        }
       }
-    }
 
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Videos,
-      allowsEditing: true,
-      quality: 0.8,
-      videoMaxDuration: 60,
-    });
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ImagePicker.MediaTypeOptions.Videos,
+        allowsEditing: Platform.OS !== 'web',
+        quality: 0.8,
+        videoMaxDuration: 60,
+      });
 
-    if (!result.canceled && result.assets?.[0]?.uri) {
-      setUploadVideo(result.assets[0].uri);
+      if (!result.canceled && result.assets?.[0]?.uri) {
+        const asset = result.assets[0];
+        if (asset.duration != null && asset.duration > 60_000) {
+          setUploadMessage('Choose a clip no longer than 60 seconds.');
+          return;
+        }
+        setUploadAsset(asset);
+      }
+    } catch {
+      setUploadMessage('Could not open your videos. Try choosing an MP4, MOV or WebM file again.');
     }
   };
 
   const resetUpload = () => {
-    setUploadVideo(null);
+    setUploadAsset(null);
+    setUploadMessage(null);
     setUploadTitle('');
     setUploadTrick('');
     setUploadPark('');
@@ -229,22 +286,14 @@ export default function SkateTVVerifiedScreen() {
     }
 
     setUploading(true);
+    setUploadMessage(null);
     try {
-      const { url, error: uploadError } = await uploadSkateTVClip(uploadVideo, user.id);
-      if (uploadError || !url) throw new Error(uploadError || 'Video upload failed.');
-
-      const { error } = await supabase.from('skatetv_clips').insert({
-        user_id: user.id,
-        video_url: url,
-        thumbnail_url: null,
+      const { error } = await postSkateTVClip(uploadVideo, user.id, {
         title: uploadTitle.trim(),
         trick_name: uploadTrick.trim() || null,
         park_name: uploadPark.trim() || null,
-        likes: 0,
-        views: 0,
-        featured: false,
-      });
-      if (error) throw error;
+      }, uploadAsset ?? undefined);
+      if (error) throw new Error(error);
 
       setUploadModal(false);
       resetUpload();
@@ -252,7 +301,7 @@ export default function SkateTVVerifiedScreen() {
       await loadClips();
       Alert.alert('Clip posted', 'Your real clip is live on SkateTV.');
     } catch (error: any) {
-      Alert.alert('Upload failed', error?.message || 'Please try again.');
+      setUploadMessage(error?.message || 'Upload failed. Please try again.');
     } finally {
       setUploading(false);
     }
@@ -306,7 +355,7 @@ export default function SkateTVVerifiedScreen() {
             <TouchableOpacity
               key={tab}
               style={[s.tab, selected && s.tabSelected]}
-              onPress={() => setActiveTab(tab)}
+              disabled={blocksBusy} onPress={() => setActiveTab(tab)}
             >
               {tab === 'recent'
                 ? <Flame color={selected ? INK : '#7F8793'} size={15} strokeWidth={2.8} />
@@ -316,6 +365,8 @@ export default function SkateTVVerifiedScreen() {
           );
         })}
       </View>
+
+      {user?.id && <BlockedSkatersPanel rows={blocks} busy={blocksBusy} onChange={changeBlock} />}
 
       {loadError ? (
         <View style={s.errorCard}>
@@ -337,7 +388,7 @@ export default function SkateTVVerifiedScreen() {
         </View>
       ) : null}
     </>
-  ), [activeTab, clips.length, loadClips, loadError, totalLikes, totalViews]);
+  ), [activeTab, clips.length, loadClips, loadError, totalLikes, totalViews, user?.id, blocks, blocksBusy, changeBlock]);
 
   return (
     <SafeAreaView style={s.container} edges={['top']}>
@@ -359,6 +410,7 @@ export default function SkateTVVerifiedScreen() {
               refreshing={refreshing}
               tintColor={ORANGE}
               onRefresh={() => {
+                if (blocksBusy) return;
                 setRefreshing(true);
                 void loadClips();
               }}
@@ -376,6 +428,8 @@ export default function SkateTVVerifiedScreen() {
                 >
                   {playing ? (
                     <Video
+                      key={item.video_url}
+                      errorMessage="This clip couldn’t play on this device. Try another browser or an H.264 MP4 version."
                       source={{ uri: item.video_url }}
                       style={s.inlineVideo}
                       resizeMode={ResizeMode.CONTAIN}
@@ -440,7 +494,10 @@ export default function SkateTVVerifiedScreen() {
                     </TouchableOpacity>
                   </View>
                   {user?.id && item.user_id && user.id !== item.user_id ? (
+                    <View>
                     <SkateTVClipReport key={user.id + ':' + item.id} actorId={user.id} clip={item} />
+                      <BlockSkaterButton targetId={item.user_id} username={profileName(item)} busy={blocksBusy} onChange={changeBlock} />
+                    </View>
                   ) : null}
                 </View>
               </View>
@@ -483,6 +540,8 @@ export default function SkateTVVerifiedScreen() {
               {uploadVideo ? (
                 <View style={s.previewWrap}>
                   <Video
+                    key={uploadVideo}
+                    errorMessage="This device couldn’t preview the clip. For the widest playback support, choose an H.264 MP4."
                     source={{ uri: uploadVideo }}
                     style={s.previewVideo}
                     resizeMode={ResizeMode.CONTAIN}
@@ -496,9 +555,11 @@ export default function SkateTVVerifiedScreen() {
                 <Upload color={INK} size={25} strokeWidth={2.8} />
                 <View style={s.videoPickerCopy}>
                   <Text style={s.videoPickerTitle}>{uploadVideo ? 'VIDEO SELECTED' : 'CHOOSE A REAL SKATE VIDEO'}</Text>
-                  <Text style={s.videoPickerText}>{uploadVideo ? 'Tap to choose a different clip.' : 'Video only • up to 60 seconds.'}</Text>
+                  <Text style={s.videoPickerText}>{uploadVideo ? 'Tap to choose a different clip.' : 'Up to 60 seconds • MP4, MOV or WebM • H.264 MP4 recommended.'}</Text>
                 </View>
               </TouchableOpacity>
+
+              {uploadMessage ? <Text accessibilityRole="alert" style={s.uploadMessage}>{uploadMessage}</Text> : null}
 
               <Text style={s.label}>TITLE *</Text>
               <TextInput style={s.input} placeholder="What happened in this clip?" placeholderTextColor="#858780" value={uploadTitle} onChangeText={setUploadTitle} maxLength={120} />
@@ -604,6 +665,7 @@ const s = StyleSheet.create({
   disabled: { opacity: 0.45 },
 
   modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.8)', justifyContent: 'flex-end' },
+  uploadMessage: { color: INK, fontSize: 14, fontWeight: '700', marginBottom: 12 },
   modalCard: { maxHeight: '92%', backgroundColor: PAPER, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: 2, borderBottomWidth: 0, borderColor: INK, paddingHorizontal: 16, paddingBottom: 26 },
   modalHandle: { width: 48, height: 5, borderRadius: 999, backgroundColor: '#C6C0B6', alignSelf: 'center', marginTop: 9, marginBottom: 13 },
   modalHeader: { flexDirection: 'row', alignItems: 'center', gap: 9 },
