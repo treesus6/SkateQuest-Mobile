@@ -22,14 +22,14 @@ const [moderator,viewer,uploader]=await Promise.all([account('QAModerator','admi
 const clipId=randomUUID(),reportId=randomUUID();
 must('seed synthetic clip',await service.from('skatetv_clips').insert({id:clipId,user_id:uploader.id}));
 must('seed reviewed clip report',await service.from('user_reports').insert({id:reportId,reporter_id:viewer.id,reported_user_id:uploader.id,report_type:'spam',reason:'Synthetic moderator UI proof',context:'skatetv_clip',context_id:clipId,status:'reviewed',moderator_id:moderator.id,reviewed_at:new Date().toISOString()}));
-async function open(type,device,actor,name,fn){
+async function open(type,device,actor,name,fn,route='/moderation-queue'){
  const browser=await type.launch({headless:true});try{
  const page=await browser.newPage(device);page.setDefaultTimeout(45000);
  try{
- await page.goto(base+'/moderation-queue');
+ await page.goto(base+route);
  await page.getByPlaceholder('Email').fill(actor.email);await page.getByPlaceholder('Password').fill(actor.password);
  await page.getByText('Sign In',{exact:true}).click();
- await page.waitForURL(u=>u.pathname==='/moderation-queue',{timeout:45000});
+ await page.waitForURL(u=>u.pathname===route,{timeout:45000});
  await fn(page);
  await page.screenshot({path:join(evidence,name+'.png'),mask:[page.locator('input,textarea')]});
  }catch(e){await page.screenshot({path:join(evidence,name+'-terminal.png'),mask:[page.locator('input,textarea')]}).catch(()=>{});await writeFile(join(evidence,name+'-terminal.txt'),(await page.locator('body').innerText().catch(()=>'' )).replaceAll(actor.email,'[redacted]').replaceAll(actor.password,'[redacted]'));throw e;}
@@ -71,5 +71,39 @@ try{
   await page.getByText('Not hidden by moderation',{exact:true}).waitFor();
   assert.equal((await state()).hidden,false);assert.deepEqual(await readClip(viewer),[{id:clipId}]);
  });
- console.log('PASS ordinary login access denial, reviewed clip report, real Chromium hide and mobile WebKit fresh login restore, authenticated feed readback and uploader access');
+ // Two same-owner clips must produce two distinct report IDs via the ordinary user UI.
+ const a=randomUUID(),b=randomUUID();
+ must('seed two report targets',await service.from('skatetv_clips').insert([
+  {id:a,user_id:uploader.id,title:'Synthetic report target A',created_at:'2026-12-31T23:59:00Z'},
+  {id:b,user_id:uploader.id,title:'Synthetic report target B',created_at:'2026-12-31T23:58:00Z'}
+ ]));
+ // Remove the old fixture clip after its hide/restore assertions; it is not a report target.
+ must('remove old synthetic clip',await service.from('skatetv_clips').delete().eq('id',clipId));
+ await open(webkit,devices['iPhone 13'],viewer,'ordinary-clip-reports-mobile-webkit',async page=>{
+  await page.getByText('Synthetic report target A',{exact:true}).waitFor();
+  await page.getByText('Synthetic report target B',{exact:true}).waitFor();
+  const guide=page.getByRole('alert',{name:'Install SkateQuest'});
+  if(await guide.isVisible()){await guide.getByText('Not now',{exact:true}).click();await guide.waitFor({state:'hidden'});}
+  for(const [title,detail] of [['Synthetic report target A','Synthetic report reason A'],['Synthetic report target B','Synthetic report reason B']]){
+   await page.getByText('Report clip',{exact:true}).first().click();
+   const formTitle=page.getByText('Report this clip',{exact:true});
+   await formTitle.waitFor();
+   // The opened form repeats the title of the specific clip.
+   assert.equal(await page.getByText(title,{exact:true}).count(),2);
+   await page.getByText('Spam',{exact:true}).click();
+   await page.getByLabel('Report details',{exact:true}).fill(detail);
+   await page.getByText('Submit clip report',{exact:true}).click();
+   await page.getByText('Clip report confirmed. Moderators can review it.',{exact:true}).last().waitFor();
+   await page.getByText('Report this clip',{exact:true}).waitFor({state:'hidden'});
+  }
+ },'/skate-tv');
+ const reports=must('admin exact report readback',await moderator.client.from('user_reports').select('id,reporter_id,reported_user_id,context,context_id,status,reason').eq('reporter_id',viewer.id).eq('context','skatetv_clip').in('context_id',[a,b]).order('context_id'));
+ assert.equal(reports.length,2);assert.notEqual(reports[0].id,reports[1].id);
+ for(const [id,reason] of [[a,'Synthetic report reason A'],[b,'Synthetic report reason B']]){
+  const row=reports.find(x=>x.context_id===id);assert.equal(row?.reason,reason);assert.equal(row?.status,'pending');assert.equal(row?.reported_user_id,uploader.id);
+ }
+ const subjectRows=must('subject private report readback',await uploader.client.from('user_reports').select('id').in('context_id',[a,b]));
+ assert.deepEqual(subjectRows,[]);
+ console.log('PASS ordinary login access denial, reviewed clip report, real Chromium hide and mobile WebKit fresh login restore, authenticated feed readback and uploader access; real mobile WebKit reports on two same-owner clips, exact distinct pending admin readback, subject privacy');
+
 }finally{server.close();}

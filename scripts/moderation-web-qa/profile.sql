@@ -40,3 +40,15 @@ alter table public.profiles enable row level security;
 create policy "Public profiles are viewable by everyone" on public.profiles for select to public using (is_public or id=(select auth.uid()));
 grant select on public.profiles to authenticated,anon;
 notify pgrst,'reload schema';
+
+-- Real SkateTV feed selection uses these fields; fixture clips are metadata-only
+-- synthetic report targets (not playback or upload evidence).
+alter table public.skatetv_clips
+ add column video_url text not null default 'http://127.0.0.1:4173/synthetic-clip.mp4',
+ add column thumbnail_url text,
+ add column title text not null default 'Existing synthetic clip',
+ add column trick_name text,
+ add column park_name text,
+ add column featured boolean not null default false,
+ add column created_at timestamptz not null default now();
+notify pgrst,'reload schema';
