@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -29,6 +29,7 @@ import {
   Upload,
   X,
 } from 'lucide-react-native';
+import { useNavigation } from '../lib/useNavigation';
 import { supabase } from '../lib/supabase';
 import { postSkateTVClip } from '../lib/uploadMedia';
 import { useAuthStore } from '../stores/useAuthStore';
@@ -77,6 +78,10 @@ function formatPosted(value: string) {
 
 export default function SkateTVVerifiedScreen() {
   const { user } = useAuthStore();
+  const navigation = useNavigation();
+  const posting = useRef(false);
+  const request = useRef(0);
+  const [search, setSearch] = useState('');
   const [clips, setClips] = useState<Clip[]>([]);
   const [likedClipIds, setLikedClipIds] = useState<Set<string>>(new Set());
   const [activeTab, setActiveTab] = useState<TabKey>('recent');
@@ -95,6 +100,7 @@ export default function SkateTVVerifiedScreen() {
   const [uploadPark, setUploadPark] = useState('');
 
   const loadClips = useCallback(async () => {
+    const ticket = ++request.current;
     try {
       setLoadError(null);
       let query = supabase
@@ -107,6 +113,7 @@ export default function SkateTVVerifiedScreen() {
 
       const { data, error } = await query;
       if (error) throw error;
+      if (ticket !== request.current) return;
       const rows = (data ?? []) as unknown as Clip[];
       setClips(rows);
 
@@ -116,18 +123,22 @@ export default function SkateTVVerifiedScreen() {
           .select('clip_id')
           .eq('user_id', user.id)
           .in('clip_id', rows.map(row => row.id));
+        if (ticket !== request.current) return;
         if (likesError) throw likesError;
         setLikedClipIds(new Set((likes ?? []).map((item: any) => String(item.clip_id))));
       } else {
         setLikedClipIds(new Set());
       }
     } catch (error: any) {
+      if (ticket !== request.current) return;
       console.error('SkateTV load failed:', error);
       setClips([]);
       setLoadError(error?.message || 'SkateTV could not load right now.');
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (ticket === request.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, [activeTab, user?.id]);
 
@@ -135,6 +146,7 @@ export default function SkateTVVerifiedScreen() {
     setSelectedClipId(null);
     setLoading(true);
     void loadClips();
+    return () => { request.current++; };
   }, [loadClips]);
 
   const toggleLike = async (clip: Clip) => {
@@ -240,6 +252,8 @@ export default function SkateTVVerifiedScreen() {
       return;
     }
 
+    if (posting.current) return;
+    posting.current = true;
     setUploading(true);
     setUploadMessage(null);
     try {
@@ -252,15 +266,24 @@ export default function SkateTVVerifiedScreen() {
 
       setUploadModal(false);
       resetUpload();
-      setActiveTab('recent');
-      await loadClips();
-      Alert.alert('Clip posted', 'Your real clip is live on SkateTV.');
+      setSearch('');
+      if (activeTab === 'recent') await loadClips();
+      else setActiveTab('recent');
+      Alert.alert('Clip saved', 'Your upload was confirmed. Visibility depends on moderation.');
     } catch (error: any) {
       setUploadMessage(error?.message || 'Upload failed. Please try again.');
     } finally {
+      posting.current = false;
       setUploading(false);
     }
   };
+
+  const visibleClips = useMemo(() => {
+    const term = search.trim().toLowerCase().replace(/^@/, '');
+    return term ? clips.filter(clip =>
+      [clip.title, clip.trick_name, clip.park_name, profileName(clip)]
+        .some(value => value?.toLowerCase().includes(term))) : clips;
+  }, [clips, search]);
 
   const totalLikes = useMemo(() => clips.reduce((sum, clip) => sum + Number(clip.likes || 0), 0), [clips]);
   const totalViews = useMemo(() => clips.reduce((sum, clip) => sum + Number(clip.views || 0), 0), [clips]);
@@ -321,6 +344,16 @@ export default function SkateTVVerifiedScreen() {
         })}
       </View>
 
+      <TextInput
+        accessibilityLabel="Search loaded clips by creator, trick, spot or title"
+        placeholder="Search loaded clips by creator, trick or spot"
+        placeholderTextColor="#565656"
+        value={search}
+        onChangeText={setSearch}
+        style={s.input}
+        maxLength={100}
+        autoCorrect={false}
+      />
       {loadError ? (
         <View style={s.errorCard}>
           <Text style={s.errorTitle}>SKATETV DID NOT LOAD</Text>
@@ -341,7 +374,7 @@ export default function SkateTVVerifiedScreen() {
         </View>
       ) : null}
     </>
-  ), [activeTab, clips.length, loadClips, loadError, totalLikes, totalViews]);
+  ), [search, activeTab, clips.length, loadClips, loadError, totalLikes, totalViews]);
 
   return (
     <SafeAreaView style={s.container} edges={['top']}>
@@ -353,7 +386,7 @@ export default function SkateTVVerifiedScreen() {
         </View>
       ) : (
         <FlatList
-          data={clips}
+          data={visibleClips}
           keyExtractor={item => item.id}
           ListHeaderComponent={header}
           contentContainerStyle={s.listContent}
@@ -420,7 +453,10 @@ export default function SkateTVVerifiedScreen() {
                     <View style={s.avatar}><Text style={s.avatarText}>{profileName(item).slice(0, 1).toUpperCase()}</Text></View>
                     <View style={s.clipCopy}>
                       <Text style={s.clipTitle}>{item.title}</Text>
-                      <Text style={s.username}>@{profileName(item)}</Text>
+                      <TouchableOpacity accessibilityRole="button" accessibilityLabel={`View @${profileName(item)} profile`}
+                        onPress={() => navigation.navigate('Profile', { userId: item.user_id })}>
+                        <Text style={s.username}>@{profileName(item)}</Text>
+                      </TouchableOpacity>
                     </View>
                   </View>
 
@@ -450,7 +486,9 @@ export default function SkateTVVerifiedScreen() {
             );
           }}
           ListEmptyComponent={
-            !loadError ? (
+            !loadError && search.trim() ? (
+              <Text style={s.emptyText}>No matches in the loaded clips. Try a different search.</Text>
+            ) : !loadError ? (
               <View style={s.empty}>
                 <View style={s.emptyStamp}><Camera color={INK} size={30} strokeWidth={2.8} /></View>
                 <Text style={s.emptyTitle}>{activeTab === 'featured' ? 'NO FEATURED CLIPS YET' : 'NO CLIPS YET'}</Text>
