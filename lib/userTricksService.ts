@@ -34,15 +34,24 @@ export const userTricksService = {
         p_trick_id: trickId,
       });
       if (error) throw error;
-      if (data && typeof data === 'object' && (data as any).awarded === false) {
-        if ((data as any).reason === 'already_claimed') {
+      if (data && typeof data === 'object' && !Array.isArray(data)) {
+        const claim = data as Record<string, unknown>;
+        if (
+          claim.awarded === true &&
+          claim.xp_amount === LANDED_TRICK_XP &&
+          claim.reason === undefined
+        ) {
+          return { ok: true, awarded: true, alreadyClaimed: false };
+        }
+        if (
+          claim.awarded === false &&
+          claim.reason === 'already_claimed' &&
+          claim.xp_amount === undefined
+        ) {
           return { ok: true, awarded: false, alreadyClaimed: true };
         }
-        const claimError = new Error(`XP award not granted: ${(data as any).reason ?? 'unknown reason'}`);
-        Logger.error('userTricksService.awardLandedXp not granted', claimError);
-        return { ok: false, awarded: false, alreadyClaimed: false, error: claimError };
       }
-      return { ok: true, awarded: true, alreadyClaimed: false };
+      throw new Error('Landed trick XP could not be confirmed');
     } catch (error: any) {
       const claimError = error instanceof Error ? error : new Error(String(error));
       Logger.error('userTricksService.awardLandedXp failed', claimError);
