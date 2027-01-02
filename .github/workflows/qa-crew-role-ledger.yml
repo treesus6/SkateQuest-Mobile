@@ -1,0 +1,34 @@
+name: Crew role versioned migration rehearsal
+on:
+  push:
+    branches: [qa/crew-role-ledger-20270102]
+permissions:
+  contents: read
+jobs:
+  migration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.22.1'
+          cache: npm
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.79.0
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: command -v psql || (sudo apt-get update -qq && sudo apt-get install -y postgresql-client)
+      - name: Run existing actual Auth fixture with exact scoped migration gate
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('scripts/crew-owner-proof-local/api-smoke.mjs')
+          s=p.read_text()
+          before="apply(migration('20261227090000_restore_crew_member_roles.sql'));"
+          after="execFileSync('bash',[join(process.env.CHECKOUT,'scripts/crew-owner-proof-local/rehearse-role-ledger.sh')],{stdio:'inherit'});"
+          assert s.count(before) == 1
+          p.write_text(s.replace(before,after))
+          PY
+          node --check scripts/crew-owner-proof-local/api-smoke.mjs
+          CHECKOUT="$PWD" bash scripts/crew-owner-proof-local/run-api-local.sh
