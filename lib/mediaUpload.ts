@@ -2,6 +2,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { File } from 'expo-file-system';
 import { supabase } from './supabase';
 import { Platform } from 'react-native';
+import { checkMediaUploadSize } from './mediaSizeLimit';
 
 export interface UploadProgress {
   loaded: number;
@@ -108,7 +109,10 @@ export async function uploadToStorage(
     const webBlob = response ? await response.blob() : null;
     // SDK 57: the legacy readAsStringAsync/getInfoAsync entry points throw at
     // runtime; read the picked file's bytes through the new File API instead.
-    const nativeBytes = webBlob ? null : await new File(uri).bytes();
+    const file = webBlob ? null : new File(uri);
+    if (file?.size != null) checkMediaUploadSize(file.size, true);
+    const nativeBytes = file ? await file.bytes() : null;
+    checkMediaUploadSize(webBlob?.size ?? nativeBytes!.byteLength);
     const contentType = webBlob?.type || '';
     const extFromType = contentType.split('/')[1]?.replace('quicktime', 'mov').replace('jpeg', 'jpg');
     const ext =
@@ -239,3 +243,4 @@ export async function saveMediaToDatabase(
 
   return data;
 }
+
