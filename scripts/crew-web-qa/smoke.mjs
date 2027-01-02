@@ -24,6 +24,10 @@ const text=(p,t)=>p.getByText(t,{exact:true});
 async function checkpoint(p,tag){await p.screenshot({path:join(evidence,tag+'.png'),mask:[p.locator('input,textarea')]});}
 async function leave(p,guard){
  const start=dialogs.get(p).length;
+ // The beta banner can reappear after a reload and cover the header action.
+ // Dismiss it with its actual accessible button; never force or bypass the click.
+ const beta=p.getByRole('button',{name:'Dismiss beta notice',exact:true});
+ if(await beta.isVisible()){await beta.click();await beta.waitFor({state:'hidden'});}
  await text(p,'LEAVE').click();
  // Actual user-visible confirmation, never call the RPC from the harness.
  if(!dialogs.get(p).slice(start).some(x=>/Leave crew/i.test(x))){
