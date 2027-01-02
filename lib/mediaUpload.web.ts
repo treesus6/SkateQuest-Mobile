@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { checkMediaUploadSize } from './mediaSizeLimit';
 
 export interface UploadProgress {
   loaded: number;
@@ -108,6 +109,7 @@ export async function uploadToStorage(
   onProgress?: (progress: UploadProgress) => void
 ): Promise<string> {
   const blob = await readBlob(uri);
+  checkMediaUploadSize(blob.size);
   const isVideo = blob.type.startsWith('video/');
   const ext = extensionFor(blob, uri, isVideo ? 'mp4' : 'jpg');
 
@@ -202,3 +204,4 @@ export async function saveMediaToDatabase(
   if (error) throw error;
   return data;
 }
+
