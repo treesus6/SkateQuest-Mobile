@@ -1,0 +1,29 @@
+name: SkateTV moderation versioned migration rehearsal
+on:
+  push:
+    branches: [qa/moderation-migration-20270101]
+permissions:
+  contents: read
+jobs:
+  migration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.22.1'
+          cache: npm
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.79.0
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: command -v psql || (sudo apt-get update -qq && sudo apt-get install -y postgresql-client)
+      - run: bash scripts/moderation-proof-local/rehearse-migration.sh
+      - if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reviewed-moderation-migration-candidate
+          path: /tmp/skq-moderation-candidate/
+          if-no-files-found: error
+          retention-days: 14
