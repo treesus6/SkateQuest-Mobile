@@ -52,6 +52,23 @@ describe('generic media upload free project limit', () => {
     expect(progress).not.toHaveBeenCalled();
   });
 
+  it('guards the shared module browser fallback without reading a native file', async () => {
+    Object.defineProperty(Platform, 'OS', { value: 'web', configurable: true });
+    global.fetch = jest.fn().mockResolvedValue({ ok: true, blob: async () => ({ size: 50_000_001, type: 'video/mp4' }) });
+    await expect(nativeUpload('blob:opaque', 'skatetv-clips', 'game_videos', 'owner')).rejects.toThrow('50 MB');
+    expect(mockBytes).not.toHaveBeenCalled();
+    expect(mockUpload).not.toHaveBeenCalled();
+  });
+
+  it('preserves actual browser fallback Blob and MIME within the limit', async () => {
+    Object.defineProperty(Platform, 'OS', { value: 'web', configurable: true });
+    const blob = { size: 50_000_000, type: 'video/mp4' };
+    global.fetch = jest.fn().mockResolvedValue({ ok: true, blob: async () => blob });
+    await expect(nativeUpload('blob:opaque', 'skatetv-clips', 'game_videos', 'owner')).resolves.toMatch(/game_videos/);
+    expect(mockBytes).not.toHaveBeenCalled();
+    expect(mockUpload).toHaveBeenCalledWith(expect.stringMatching(/^game_videos\/owner\//), blob, { contentType: 'video/mp4', upsert: false });
+  });
+
   it('allows a native provider with unknown metadata when actual bytes are valid', async () => {
     mockSize = null;
     await expect(nativeUpload('file:///clip.mp4', 'skatetv-clips', 'qr_proofs', 'owner')).resolves.toMatch(/qr_proofs/);
