@@ -1,0 +1,35 @@
+name: Generic media real browser QA (disposable)
+on:
+  push:
+    branches: [qa/generic-media-limit-20270101]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.22.1'
+          cache: npm
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.79.0
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Install test tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y postgresql-client ffmpeg
+          mkdir -p /tmp/sq-playwright
+          npm install --prefix /tmp/sq-playwright --no-audit --no-fund playwright@1.56.1
+          /tmp/sq-playwright/node_modules/.bin/playwright install --with-deps chromium webkit
+      - run: bash scripts/generic-media-qa/run.sh
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: generic-media-web-evidence
+          path: /tmp/skq-generic-media-evidence/
+          if-no-files-found: ignore
+          retention-days: 7
