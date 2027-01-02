@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { View, Text, Pressable, Modal, ScrollView, TextInput, Alert } from 'react-native';
+import { View, Text, Pressable, Modal, ScrollView, TextInput, Alert, Platform } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Flag, X } from 'lucide-react-native';
 import { useAuthStore } from '../stores/useAuthStore';
 import { moderationService } from '../lib/moderationService';
@@ -29,13 +30,21 @@ export default function ReportButton({
   contextId,
 }: ReportButtonProps) {
   const { user } = useAuthStore();
+  const { bottom } = useSafeAreaInsets();
+  // Android transparent modals can lay out under the three-button navigation bar
+  // even when the enclosing provider reports bottom=0. Keep actions reachable.
+  const footerBottomPadding = 16 + Math.max(bottom, Platform.OS === 'android' ? 48 : 0);
   const [modalVisible, setModalVisible] = useState(false);
   const [selectedType, setSelectedType] = useState('abuse');
   const [reason, setReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   const handleSubmitReport = async () => {
-    if (!user?.id || !reason.trim()) {
+    if (!user?.id || user.id === reportedUserId) {
+      Alert.alert('Report Unavailable', 'Sign in to report another user.');
+      return;
+    }
+    if (!reason.trim()) {
       Alert.alert('Error', 'Please provide a reason for your report');
       return;
     }
@@ -46,7 +55,7 @@ export default function ReportButton({
         user.id,
         reportedUserId,
         selectedType,
-        reason,
+        reason.trim(),
         contextType,
         contextId
       );
@@ -63,10 +72,13 @@ export default function ReportButton({
     }
   };
 
+  if (!user?.id || !reportedUserId || user.id === reportedUserId) return null;
+
   return (
     <>
       {/* Report Button */}
       <Pressable
+        accessibilityRole="button"
         onPress={() => setModalVisible(true)}
         className="flex-row items-center gap-2 px-3 py-2 rounded-lg bg-red-50 dark:bg-red-900/20"
         hitSlop={8}
@@ -175,7 +187,7 @@ export default function ReportButton({
             </ScrollView>
 
             {/* Action Buttons */}
-            <View className="px-4 py-4 gap-3 border-t border-gray-200 dark:border-gray-700 flex-row">
+            <View testID="report-action-footer" style={{ paddingBottom: footerBottomPadding }} className="px-4 pt-4 gap-3 border-t border-gray-200 dark:border-gray-700 flex-row">
               <Pressable
                 onPress={() => setModalVisible(false)}
                 disabled={submitting}
