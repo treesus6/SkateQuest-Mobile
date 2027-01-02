@@ -6,11 +6,13 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   Linking,
+  Platform,
   RefreshControl,
 } from 'react-native';
 import * as Location from 'expo-location';
 import { CloudSun, CloudRain, Cloud, MapPin, Star, Navigation } from 'lucide-react-native';
-import { supabase } from '../lib/supabase';
+import { spotsService } from '../lib/spotsService';
+import { loadNearbyWeatherSpots, withWeatherDeadline, type WeatherSpot } from '../lib/weatherSpots';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -23,19 +25,6 @@ interface WeatherData {
   weathercode: number;
 }
 
-interface Spot {
-  id: string;
-  name: string;
-  latitude: number;
-  longitude: number;
-  has_covered_area: boolean;
-  spot_type: string;
-  avg_rating: number | null;
-}
-
-interface SpotWithDistance extends Spot {
-  distanceMiles: number;
-}
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -43,23 +32,6 @@ function resolveCondition(weathercode: number): WeatherCondition {
   if (weathercode < 3) return 'sunny';
   if (weathercode < 50) return 'cloudy';
   return 'rainy';
-}
-
-function haversineDistance(
-  lat1: number,
-  lon1: number,
-  lat2: number,
-  lon2: number,
-): number {
-  const R = 3958.8; // miles
-  const dLat = ((lat2 - lat1) * Math.PI) / 180;
-  const dLon = ((lon2 - lon1) * Math.PI) / 180;
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos((lat1 * Math.PI) / 180) *
-      Math.cos((lat2 * Math.PI) / 180) *
-      Math.sin(dLon / 2) ** 2;
-  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
 function conditionLabel(condition: WeatherCondition): string {
@@ -88,15 +60,10 @@ function StarRating({ rating }: { rating: number | null }) {
   );
 }
 
-function TypeBadge({ covered }: { covered: boolean }) {
+function TypeBadge() {
   return (
-    <View
-      className="rounded-full px-2 py-0.5"
-      style={{ backgroundColor: covered ? '#1565C0' : '#2E7D32' }}
-    >
-      <Text className="text-xs font-bold text-white">
-        {covered ? 'Covered' : 'Outdoor'}
-      </Text>
+    <View className="rounded-full px-2 py-0.5" style={{ backgroundColor: '#4B5563' }}>
+      <Text className="text-xs font-bold text-white">Shelter unknown</Text>
     </View>
   );
 }
@@ -104,9 +71,7 @@ function TypeBadge({ covered }: { covered: boolean }) {
 function SpotCard({
   spot,
 }: {
-  spot: SpotWithDistance;
-  userLat: number;
-  userLon: number;
+  spot: WeatherSpot;
 }) {
   const handleDirections = () => {
     const url = `https://www.google.com/maps/dir/?api=1&destination=${spot.latitude},${spot.longitude}`;
@@ -124,7 +89,7 @@ function SpotCard({
             {spot.name}
           </Text>
           <View className="flex-row items-center mt-1 gap-2">
-            <TypeBadge covered={spot.has_covered_area} />
+            <TypeBadge />
             <View className="flex-row items-center gap-1">
               <MapPin size={12} color="#666" />
               <Text className="text-xs" style={{ color: '#666' }}>
@@ -133,7 +98,7 @@ function SpotCard({
             </View>
           </View>
         </View>
-        <StarRating rating={spot.avg_rating} />
+        <StarRating rating={spot.rating} />
       </View>
 
       <TouchableOpacity
@@ -153,71 +118,101 @@ function SpotCard({
 
 export default function WeatherSpotsScreen() {
   const [weather, setWeather] = useState<WeatherData | null>(null);
-  const [spots, setSpots] = useState<SpotWithDistance[]>([]);
-  const [userCoords, setUserCoords] = useState<{ lat: number; lon: number } | null>(null);
+  const [weatherError, setWeatherError] = useState<string | null>(null);
+  const [spots, setSpots] = useState<WeatherSpot[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadingMessage, setLoadingMessage] = useState('Checking your location...');
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [locationAction, setLocationAction] = useState<'app' | 'device' | null>(null);
 
   const fetchAll = useCallback(async () => {
     setError(null);
+    setWeather(null);
+    setWeatherError(null);
+    setLocationAction(null);
+    setLoadingMessage('Checking your location...');
     try {
       // 1. Location
       const { status } = await Location.requestForegroundPermissionsAsync();
       if (status !== 'granted') {
         setError('Location permission denied. Please enable it in settings.');
+        setLocationAction('app');
         setLoading(false);
         setRefreshing(false);
         return;
       }
 
-      const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+      if (!(await Location.hasServicesEnabledAsync())) {
+        setError('Location services are off. Turn them on in device settings, then try again.');
+        setLocationAction('device');
+        return;
+      }
+
+      let loc: Location.LocationObject;
+      try {
+        try {
+          loc = await withWeatherDeadline(
+            Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }),
+            15_000, 'Location request timed out.',
+          );
+        } catch (err) {
+          // A GPS-only Android device can reject the network-assisted settings
+          // request even with location services on. Respect its current
+          // settings, and ask the real provider for a fresh GPS-capable fix.
+          if (Platform.OS !== 'android') throw err;
+          const provider = await withWeatherDeadline(Location.getProviderStatusAsync(), 5_000, 'Location provider status timed out.');
+          if (!provider.locationServicesEnabled || !provider.gpsAvailable) throw err;
+          loc = await withWeatherDeadline(
+            Location.getCurrentPositionAsync({
+              accuracy: Location.Accuracy.High,
+              mayShowUserSettingsDialog: false,
+            }),
+            25_000, 'GPS location request timed out.',
+          );
+        }
+      } catch {
+        setError('Unable to get your location. Check device location settings, then try again.');
+        setLocationAction('device');
+        return;
+      }
       const { latitude: lat, longitude: lon } = loc.coords;
-      setUserCoords({ lat, lon });
 
       // 2. Weather
+      setLoadingMessage('Checking the weather...');
       const weatherUrl =
         `https://api.open-meteo.com/v1/forecast` +
         `?latitude=${lat}&longitude=${lon}` +
         `&current=temperature_2m,precipitation,weathercode` +
         `&temperature_unit=fahrenheit`;
 
-      const weatherRes = await fetch(weatherUrl);
-      if (!weatherRes.ok) throw new Error('Weather API error');
-      const weatherJson = await weatherRes.json();
-      const current = weatherJson.current;
-      const condition = resolveCondition(current.weathercode);
+      try {
+        const weatherRes = await withWeatherDeadline(fetch(weatherUrl), 15_000, 'Weather request timed out. Try again.');
+        if (!weatherRes.ok) throw new Error('Weather API error');
+        const weatherJson = await withWeatherDeadline(weatherRes.json(), 10_000, 'Weather response timed out. Try again.');
+        const current = weatherJson.current;
+        if (!current || !Number.isFinite(current.weathercode) ||
+            !Number.isFinite(current.temperature_2m) || !Number.isFinite(current.precipitation)) {
+          throw new Error('Weather response was incomplete. Try again.');
+        }
+        const condition = resolveCondition(current.weathercode);
 
-      const weatherData: WeatherData = {
-        condition,
-        temperature: Math.round(current.temperature_2m),
-        precipitation: current.precipitation,
-        weathercode: current.weathercode,
-      };
-      setWeather(weatherData);
-
-      // 3. Spots
-      let query = supabase
-        .from('skate_spots')
-        .select('id, name, latitude, longitude, has_covered_area, spot_type, avg_rating')
-        .not('latitude', 'is', null)
-        .not('longitude', 'is', null)
-        .limit(50);
-
-      if (condition === 'rainy') {
-        query = query.eq('has_covered_area', true);
+        const weatherData: WeatherData = {
+          condition,
+          temperature: Math.round(current.temperature_2m),
+          precipitation: current.precipitation,
+          weathercode: current.weathercode,
+        };
+        setWeather(weatherData);
+      } catch (err: unknown) {
+        // Weather is an optional external read. A forecast outage must not
+        // hide authenticated, geographically valid nearby skate spots.
+        setWeatherError(err instanceof Error ? err.message : 'Weather could not be loaded.');
       }
 
-      const { data, error: dbError } = await query;
-      if (dbError) throw dbError;
-
-      const spotsWithDist: SpotWithDistance[] = (data ?? []).map((s: Spot) => ({
-        ...s,
-        distanceMiles: haversineDistance(lat, lon, s.latitude, s.longitude),
-      }));
-
-      spotsWithDist.sort((a, b) => a.distanceMiles - b.distanceMiles);
-      setSpots(spotsWithDist.slice(0, 20));
+      // 3. Nearest spots, bounded geographically by the existing server RPC.
+      setLoadingMessage('Loading nearby skate spots...');
+      setSpots(await withWeatherDeadline(loadNearbyWeatherSpots(lat, lon, spotsService.getNearby), 15_000, 'Nearby spots request timed out. Try again.'));
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Something went wrong';
       setError(msg);
@@ -236,13 +231,25 @@ export default function WeatherSpotsScreen() {
     fetchAll();
   };
 
+  const openLocationSettings = async () => {
+    try {
+      if (locationAction === 'device' && Platform.OS === 'android') {
+        await Linking.sendIntent('android.settings.LOCATION_SOURCE_SETTINGS');
+      } else {
+        await Linking.openSettings();
+      }
+    } catch {
+      setError('Open location settings manually, then return and try again.');
+    }
+  };
+
   // ── Render: loading ──
   if (loading) {
     return (
       <View className="flex-1 items-center justify-center" style={{ backgroundColor: '#0a0a0a' }}>
         <ActivityIndicator size="large" color="#FF6B35" />
         <Text className="mt-4 text-base" style={{ color: '#666' }}>
-          Checking the weather...
+          {loadingMessage}
         </Text>
       </View>
     );
@@ -257,6 +264,18 @@ export default function WeatherSpotsScreen() {
         <Text className="mt-2 text-center text-sm" style={{ color: '#666' }}>
           {error}
         </Text>
+        {locationAction && Platform.OS !== 'web' && (
+          <TouchableOpacity
+            onPress={openLocationSettings}
+            accessibilityRole="button"
+            className="mt-4 rounded-xl px-6 py-3"
+            style={{ backgroundColor: '#374151' }}
+          >
+            <Text className="text-white font-bold">
+              {locationAction === 'device' ? 'Open Location Settings' : 'Open App Settings'}
+            </Text>
+          </TouchableOpacity>
+        )}
         <TouchableOpacity
           onPress={() => { setLoading(true); fetchAll(); }}
           className="mt-6 rounded-xl px-6 py-3"
@@ -269,7 +288,7 @@ export default function WeatherSpotsScreen() {
     );
   }
 
-  const condition = weather?.condition ?? 'sunny';
+  const condition = weather?.condition;
   const weatherBg =
     condition === 'sunny'
       ? '#1A237E'
@@ -295,7 +314,7 @@ export default function WeatherSpotsScreen() {
       <View className="px-4 pt-12 pb-4">
         <Text className="text-white text-2xl font-extrabold">Weather Spots</Text>
         <Text className="text-sm mt-1" style={{ color: '#666' }}>
-          Best parks for right now
+          Local weather and nearby skate spots
         </Text>
       </View>
 
@@ -308,16 +327,16 @@ export default function WeatherSpotsScreen() {
                 {weather.temperature}°F
               </Text>
               <Text className="text-white text-lg font-semibold mt-1">
-                {conditionLabel(condition)}
+                {conditionLabel(weather.condition)}
               </Text>
               {condition === 'rainy' && (
                 <Text className="text-blue-200 text-sm mt-1">
-                  Showing covered & indoor spots
+                  No verified shelter data. Check conditions before skating.
                 </Text>
               )}
               {condition === 'sunny' && (
                 <Text className="text-yellow-200 text-sm mt-1">
-                  Showing all outdoor parks
+                  Showing nearby spots; shelter not verified
                 </Text>
               )}
               {condition === 'cloudy' && (
@@ -326,14 +345,32 @@ export default function WeatherSpotsScreen() {
                 </Text>
               )}
             </View>
-            <WeatherIcon condition={condition} size={64} />
+            <WeatherIcon condition={weather.condition} size={64} />
           </View>
+        </View>
+      )}
+
+      {weatherError && (
+        <View className="mx-4 rounded-2xl p-4 mb-6" style={{ backgroundColor: '#1a1a1a' }}>
+          <Text className="text-white font-bold text-base">Weather unavailable</Text>
+          <Text className="text-sm mt-2" style={{ color: '#B0B0B0' }}>{weatherError}</Text>
+          <Text className="text-sm mt-2" style={{ color: '#B0B0B0' }}>
+            Nearby spots are still shown. Check conditions before skating.
+          </Text>
+          <TouchableOpacity
+            accessibilityRole="button"
+            onPress={() => { setLoading(true); fetchAll(); }}
+            className="mt-3 rounded-xl py-2 items-center"
+            style={{ backgroundColor: '#374151' }}
+          >
+            <Text className="text-white font-bold">Retry weather</Text>
+          </TouchableOpacity>
         </View>
       )}
 
       {/* Spots List */}
       <View className="px-4">
-        <Text className="text-white text-lg font-bold mb-3">Best Spots Right Now</Text>
+        <Text className="text-white text-lg font-bold mb-3">Nearby Skate Spots</Text>
 
         {spots.length === 0 ? (
           <View
@@ -346,7 +383,7 @@ export default function WeatherSpotsScreen() {
             </Text>
             <Text className="text-sm mt-1 text-center" style={{ color: '#666' }}>
               {condition === 'rainy'
-                ? 'No covered spots found in your area.'
+                ? 'No nearby spots found. Covered skating areas are not verified.'
                 : 'No spots found near you yet.'}
             </Text>
           </View>
@@ -355,8 +392,6 @@ export default function WeatherSpotsScreen() {
             <SpotCard
               key={spot.id}
               spot={spot}
-              userLat={userCoords?.lat ?? 0}
-              userLon={userCoords?.lon ?? 0}
             />
           ))
         )}
