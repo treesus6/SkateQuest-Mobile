@@ -136,3 +136,52 @@ grant select on public.skatetv_clips to anon;
 -- Mirror live owner DELETE; moderation must not break owner deletion.
 grant delete on public.skatetv_clips to authenticated;
 create policy users_delete_own_clips on public.skatetv_clips for delete to authenticated using(user_id=(select auth.uid()));
+
+-- Relevant live review/counter guards, read-only catalog snapshot Jan 1.
+-- Milestone is the real pending path tested here; this reduced fixture does
+-- not model spotlight scheduling/spot FK validation or playable media.
+alter table public.skatetv_clips
+ add column milestone text check(milestone is null or milestone='first_land_friday'),
+ add column spotlight_id uuid,
+ add column featured boolean default false,
+ add column video_url text not null;
+alter table public.skatetv_clips
+ add check(review_status in ('unreviewed','pending','approved','rejected')),
+ add check(stomped_votes>=0), add check(bail_votes>=0);
+grant insert on public.skatetv_clips to authenticated;
+create policy skatetv_clips_insert_own on public.skatetv_clips for insert to authenticated
+ with check(user_id=(select auth.uid()) and likes=0 and views=0 and featured=false and video_url is not null and btrim(video_url)<>'');
+CREATE OR REPLACE FUNCTION public.protect_clip_review()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+begin
+ if tg_op='INSERT' then
+   new.review_status:=case when new.spotlight_id is not null or new.milestone is not null then 'pending' else 'unreviewed' end;
+   new.stomped_votes:=0;new.bail_votes:=0;
+ elsif current_user in ('authenticated','anon') and
+  (new.review_status is distinct from old.review_status or new.stomped_votes is distinct from old.stomped_votes or new.bail_votes is distinct from old.bail_votes or new.milestone is distinct from old.milestone) then
+   raise exception 'Clip review fields are server managed';
+ end if;
+ return new;
+end;$function$;
+
+CREATE OR REPLACE FUNCTION public.protect_skatetv_counters()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+begin
+  if auth.uid() is not null then
+    new.user_id:=old.user_id;
+    new.featured:=old.featured;
+    if coalesce(current_setting('skatequest.trusted_counter_update',true),'')<>'1' then
+      new.likes:=old.likes;
+      new.views:=old.views;
+    end if;
+  end if;
+  return new;
+end; $function$;
+create trigger protect_clip_review before insert or update on public.skatetv_clips for each row execute function public.protect_clip_review();
+create trigger trg_protect_skatetv_counters before update on public.skatetv_clips for each row execute function public.protect_skatetv_counters();

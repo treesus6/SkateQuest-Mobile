@@ -99,7 +99,7 @@ console.log('PASS actual disposable Supabase Auth/PostgREST moderation policy pr
 // subject-wide dedupe and proposed narrowly scoped per-clip repair.
 const clipA=randomUUID(), clipB=randomUUID(), clipC=randomUUID();
 ok(await service.from('skatetv_clips').insert([
- {id:clipA,user_id:b.id},{id:clipB,user_id:b.id},{id:clipC,user_id:f.id}
+ {id:clipA,user_id:b.id,video_url:'https://example.invalid/a.mp4'},{id:clipB,user_id:b.id,video_url:'https://example.invalid/b.mp4'},{id:clipC,user_id:f.id,video_url:'https://example.invalid/c.mp4'}
 ]));
 const clipReport=(c,clip,owner=b.id,extra={})=>rpc(c,{
  p_reported_user_id:owner,p_context:'skatetv_clip',p_context_id:clip,...extra
@@ -159,8 +159,8 @@ function applyLocal(name){
 // Baseline installed with initial schema before REST readiness.
 const ownClip=randomUUID(), curatedClip=randomUUID(), pendingClip=randomUUID();
 ok(await service.from('skatetv_clips').insert([
- {id:ownClip,user_id:a.id,review_status:'unreviewed'},{id:curatedClip,user_id:null,review_status:'unreviewed'},
- {id:pendingClip,user_id:b.id,review_status:'pending'}
+ {id:ownClip,user_id:a.id,video_url:'https://example.invalid/own.mp4'},{id:curatedClip,user_id:null,video_url:'https://example.invalid/curated.mp4',featured:true},
+ {id:pendingClip,user_id:b.id,video_url:'https://example.invalid/pending.mp4',milestone:'first_land_friday'}
 ]));
 const blocks=c=>c.from('blocked_users');
 const clips=c=>c.from('skatetv_clips');
@@ -169,6 +169,15 @@ const like=(c,id)=>c.rpc('toggle_skatetv_like',{p_clip_id:id});
 const view=(c,id)=>c.rpc('record_skatetv_view',{p_clip_id:id});
 const judge=(c,id)=>c.rpc('judge_spotlight_clip',{p_clip_id:id,p_vote:'stomped'});
 const blockOwner=await login(a), blockTarget=await login(b), stranger=await login(f);
+// Ordinary real Auth/REST actor cannot insert preapproved peer-review fields.
+const forgedClip=ok(await clips(blockOwner).insert({
+ user_id:a.id, video_url:'https://example.invalid/guard.mp4',
+ review_status:'approved',stomped_votes:100,bail_votes:99
+}).select('id,review_status,stomped_votes,bail_votes').single());
+assert.deepEqual(forgedClip,{id:forgedClip.id,review_status:'unreviewed',stomped_votes:0,bail_votes:0});
+assert.deepEqual(ok(await clips(blockOwner).delete().eq('id',forgedClip.id).select('id')),[{id:forgedClip.id}]);
+assert.deepEqual(ok(await clips(blockTarget).select('review_status,stomped_votes,bail_votes').eq('id',pendingClip).single()),{review_status:'pending',stomped_votes:0,bail_votes:0});
+console.log('PASS actual live-equivalent insert review guards normalize forged approvals/votes and milestone enters pending');
 const blockRow=ok(await blocks(blockOwner).insert({user_id:a.id,blocked_user_id:b.id}).select('id,user_id,blocked_user_id').single());
 assert.deepEqual(blockRow,{id:blockRow.id,user_id:a.id,blocked_user_id:b.id});
 const freshBlockOwner=await login(a);
