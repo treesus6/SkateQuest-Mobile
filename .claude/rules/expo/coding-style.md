@@ -16,8 +16,8 @@ alwaysApply: false
 
 ```tsx
 // GOOD — Expo SDK module
-import * as FileSystem from 'expo-file-system';
-const content = await FileSystem.readAsStringAsync(uri);
+import { File } from 'expo-file-system';
+const content = await new File(uri).text();
 
 // BAD — community alternative in Expo project
 import RNFS from 'react-native-fs';
